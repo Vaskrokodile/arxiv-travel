@@ -1,13 +1,11 @@
+#!/usr/bin/env python3
 """
-arXiv Travel — Local NVIDIA CUDA Trainer (PyTorch + PEFT LoRA + Exact DPO / GRPO)
-
-Supports two modes:
-1. `arxiv-local-cuda` (default, instant zero-download):
-   A real ~2M-parameter Transformer trained on CUDA FP32/FP16 with LoRA adapters,
-   Prompt-Masked SFT, Exact Bradley-Terry DPO (with frozen reference policy pi_ref),
-   and GRPO group-relative reward optimization.
-2. HuggingFace Models (e.g. `HuggingFaceTB/SmolLM2-135M-Instruct`, `Qwen/Qwen2.5-0.5B-Instruct`):
-   Loads pretrained weights via `transformers` + `peft` LoRA on CUDA.
+arXiv Travel v1.1 — Local NVIDIA CUDA Trainer & Inference Engine
+Supports:
+  - Prompt-Masked SFT
+  - Exact Bradley-Terry DPO (frozen pi_ref, true dpoWinRate, dpoMargin, valLoss)
+  - True Verifiable-Reward GRPO (G=4 sampled policy rollouts + group-relative advantages + KL)
+  - Base vs Fine-Tuned CUDA LoRA A/B Inference (`--infer`) on local NVIDIA GPUs
 """
 
 import argparse
@@ -25,26 +23,34 @@ import torch.nn.functional as F
 
 
 class SimpleScientificTokenizer:
-    def __init__(self, texts: list[str]):
-        vocab = ["<pad>", "<bos>", "<eos>", "<unk>", "<sep>"]
-        seen = set(vocab)
-        for text in texts:
-            for tok in re.findall(r"[A-Za-z_]+|\d+|\S", text):
-                if tok not in seen:
-                    seen.add(tok)
-                    vocab.append(tok)
-        self.vocab = vocab
-        self.stoi = {t: i for i, t in enumerate(vocab)}
+    def __init__(self, texts=None, vocab=None):
+        if vocab is not None:
+            self.vocab = list(vocab)
+        else:
+            vocab_list = ["<pad>", "<bos>", "<eos>", "<unk>", "<sep>"]
+            seen = set(vocab_list)
+            for text in (texts or []):
+                for tok in re.findall(r"[A-Za-z_]+|\d+|\S", text):
+                    if tok not in seen:
+                        seen.add(tok)
+                        vocab_list.append(tok)
+            self.vocab = vocab_list
+        self.stoi = {t: i for i, t in enumerate(self.vocab)}
         self.pad_id = 0
         self.bos_id = 1
         self.eos_id = 2
         self.unk_id = 3
         self.sep_id = 4
 
-    def encode(self, text: str, max_len: int = 128) -> list[int]:
+    def encode(self, text: str, max_len: int = 128, add_eos: bool = True) -> list[int]:
         toks = re.findall(r"[A-Za-z_]+|\d+|\S", text)
-        ids = [self.stoi.get(t, self.unk_id) for t in toks[: max_len - 2]]
-        return [self.bos_id] + ids + [self.eos_id]
+        ids = [self.bos_id] + [self.stoi.get(t, self.unk_id) for t in toks[: max_len - 2]]
+        if add_eos:
+            ids.append(self.eos_id)
+        return ids
+
+    def decode(self, ids: list[int]) -> str:
+        return " ".join(self.vocab[i] for i in ids if i > 4 and i < len(self.vocab))
 
 
 class LoRALinear(nn.Module):
@@ -70,6 +76,7 @@ class LoRALinear(nn.Module):
 class CudaScientificTransformer(nn.Module):
     def __init__(self, vocab_size: int, d_model: int = 192, n_heads: int = 4, n_layers: int = 4, lora_rank: int = 8):
         super().__init__()
+        self.max_len = 256
         self.tok_emb = nn.Embedding(vocab_size, d_model)
         self.pos_emb = nn.Embedding(256, d_model)
         self.blocks = nn.ModuleList()
@@ -123,6 +130,48 @@ def seq_logprob(model: nn.Module, ids: torch.Tensor, prompt_len: int) -> torch.T
     return masked.sum(dim=-1) / mask.float().sum().clamp(min=1.0)
 
 
+@torch.no_grad()
+def sample_rollout(model: CudaScientificTransformer, prompt_ids: list[int], max_new: int = 28, temperature: float = 0.85, top_k: int = 12, device=None):
+    seq = list(prompt_ids[: 255 - max_new])
+    probs_taken = []
+    for _ in range(max_new):
+        inp = torch.tensor([seq], dtype=torch.long, device=device)
+        logits = model(inp)[0, -1]
+        if temperature <= 0.05:
+            probs = F.softmax(logits, dim=-1)
+            nxt = int(torch.argmax(probs).item())
+            p = float(probs[nxt].item())
+        else:
+            scaled = logits / temperature
+            if top_k > 0 and top_k < scaled.size(0):
+                vals, idx = torch.topk(scaled, top_k)
+                p_top = F.softmax(vals, dim=-1)
+                pick = int(torch.multinomial(p_top, 1).item())
+                nxt = int(idx[pick].item())
+                p = float(p_top[pick].item())
+            else:
+                probs = F.softmax(scaled, dim=-1)
+                nxt = int(torch.multinomial(probs, 1).item())
+                p = float(probs[nxt].item())
+        probs_taken.append(p)
+        seq.append(nxt)
+        if nxt == 2 or len(seq) >= 255:
+            break
+    return seq, sum(probs_taken) / max(1, len(probs_taken))
+
+
+def score_scientific_rollout(gen_text: str, ref_text: str) -> float:
+    gen_toks = set(re.findall(r"[a-z_]{3,}|sqrt|log|exp|beta|sigma|alpha|sram|hbm", gen_text.lower()))
+    ref_toks = set(re.findall(r"[a-z_]{3,}|sqrt|log|exp|beta|sigma|alpha|sram|hbm", ref_text.lower()))
+    if not ref_toks:
+        return 0.5
+    overlap = len(gen_toks & ref_toks) / max(1, len(ref_toks))
+    has_formula = 0.15 if any(sym in gen_text for sym in ("Formula", "sqrt", "/", "=", "log")) else 0.0
+    words = gen_text.split()
+    diversity = (len(set(words)) / max(1, len(words))) if words else 0.0
+    return float(min(1.0, 0.70 * overlap + has_formula + 0.15 * diversity))
+
+
 def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
@@ -130,8 +179,10 @@ def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
     pairs = bundle.get("preferencePairs", [])
 
     all_texts = [s["fullText"] for s in sequences] + [p["prompt"] + " " + p["chosen"] + " " + p["rejected"] for p in pairs]
-    tokenizer = SimpleScientificTokenizer(all_texts or ["arXiv breakthrough derivation"])
+    tokenizer = SimpleScientificTokenizer(texts=all_texts or ["arXiv breakthrough derivation"])
     model = CudaScientificTransformer(len(tokenizer.vocab), lora_rank=args.lora_rank).to(device)
+    base_snapshot = copy.deepcopy(model.state_dict())
+
     ref_model = copy.deepcopy(model).to(device)
     ref_model.eval()
     for p in ref_model.parameters():
@@ -146,34 +197,39 @@ def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
 
     sft_encoded = []
     for s in sequences:
-        p_ids = tokenizer.encode(s["prompt"], max_len=64)[:-1]
+        p_ids = tokenizer.encode(s["prompt"], max_len=64, add_eos=False) + [tokenizer.sep_id]
         c_ids = tokenizer.encode(s["completion"], max_len=96)[1:]
-        full = (p_ids + [tokenizer.sep_id] + c_ids)[:160]
-        sft_encoded.append((torch.tensor([full], dtype=torch.long, device=device), len(p_ids) + 1))
+        full = (p_ids + c_ids)[:160]
+        sft_encoded.append((torch.tensor([full], dtype=torch.long, device=device), len(p_ids), p_ids, s["completion"]))
+
+    val_encoded = sft_encoded[-1:] if len(sft_encoded) >= 3 else sft_encoded[:1]
+    train_encoded = sft_encoded[:-1] if len(sft_encoded) >= 3 else sft_encoded
 
     dpo_encoded = []
     for pr in pairs:
-        p_ids = tokenizer.encode(pr["prompt"], max_len=56)[:-1]
-        w_ids = (p_ids + [tokenizer.sep_id] + tokenizer.encode(pr["chosen"], max_len=80)[1:])[:150]
-        l_ids = (p_ids + [tokenizer.sep_id] + tokenizer.encode(pr["rejected"], max_len=80)[1:])[:150]
-        dpo_encoded.append(
-            (
-                torch.tensor([w_ids], dtype=torch.long, device=device),
-                torch.tensor([l_ids], dtype=torch.long, device=device),
-                len(p_ids) + 1,
-            )
-        )
+        p_ids = tokenizer.encode(pr["prompt"], max_len=56, add_eos=False) + [tokenizer.sep_id]
+        w_ids = (p_ids + tokenizer.encode(pr["chosen"], max_len=80)[1:])[:150]
+        l_ids = (p_ids + tokenizer.encode(pr["rejected"], max_len=80)[1:])[:150]
+        dpo_encoded.append((
+            torch.tensor([w_ids], dtype=torch.long, device=device),
+            torch.tensor([l_ids], dtype=torch.long, device=device),
+            len(p_ids),
+        ))
 
     t0 = time.time()
     beta = 0.25
+    dpo_wins_running = 0
+    dpo_evals_running = 0
+
     for step in range(1, args.steps + 1):
         optimizer.zero_grad(set_to_none=True)
         total_loss = torch.tensor(0.0, device=device)
         reward_mean = 0.0
+        dpo_win_rate = 0.0
+        dpo_margin = 0.0
 
-        # Prompt-masked SFT term
-        if sft_encoded:
-            ids, p_len = sft_encoded[(step - 1) % len(sft_encoded)]
+        if train_encoded:
+            ids, p_len, _, _ = train_encoded[(step - 1) % len(train_encoded)]
             logits = model(ids[:, :-1])
             targets = ids[:, 1:].clone()
             targets[:, : max(0, p_len - 1)] = -100
@@ -187,23 +243,49 @@ def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
             with torch.no_grad():
                 ref_w = seq_logprob(ref_model, w_ids, p_len)
                 ref_l = seq_logprob(ref_model, l_ids, p_len)
-            margin = beta * ((pi_w - ref_w) - (pi_l - ref_l))
+            raw_margin = (pi_w - ref_w) - (pi_l - ref_l)
+            margin = beta * raw_margin
             dpo_loss = -F.logsigmoid(margin).mean()
             total_loss = 0.35 * total_loss + dpo_loss
             reward_mean = float(torch.sigmoid(margin).mean().item())
-        elif args.method == "grpo" and dpo_encoded:
-            # Group-relative reward optimization over chosen vs rejected trajectories
-            w_ids, l_ids, p_len = dpo_encoded[(step - 1) % len(dpo_encoded)]
-            pi_w = seq_logprob(model, w_ids, p_len)
-            pi_l = seq_logprob(model, l_ids, p_len)
-            with torch.no_grad():
-                ref_w = seq_logprob(ref_model, w_ids, p_len)
-            rewards = torch.tensor([1.0, 0.0], device=device)
-            adv = (rewards - rewards.mean()) / (rewards.std() + 1e-6)
-            kl_pen = 0.05 * (pi_w - ref_w).abs()
-            grpo_loss = -(adv[0] * pi_w + adv[1] * pi_l).mean() + kl_pen.mean()
-            total_loss = 0.35 * total_loss + grpo_loss.clamp(min=0.05)
-            reward_mean = float(torch.sigmoid(pi_w - pi_l).mean().item())
+            dpo_margin = round(float(raw_margin.mean().item()), 3)
+            dpo_evals_running += 1
+            if dpo_margin > 0:
+                dpo_wins_running += 1
+            dpo_win_rate = round((dpo_wins_running / dpo_evals_running) * 100.0, 1)
+
+        elif args.method == "grpo" and train_encoded:
+            # True Verifiable-Reward GRPO with G=4 sampled rollouts
+            _, p_len, prompt_ids, ref_comp = train_encoded[(step - 1) % len(train_encoded)]
+            G = 4
+            rollouts = []
+            rewards = []
+            model.eval()
+            for _ in range(G):
+                seq_ids, _ = sample_rollout(model, prompt_ids, max_new=24, temperature=0.85, top_k=12, device=device)
+                gen_text = tokenizer.decode(seq_ids[len(prompt_ids):])
+                rewards.append(score_scientific_rollout(gen_text, ref_comp))
+                rollouts.append(seq_ids)
+            model.train()
+
+            r_mean = sum(rewards) / G
+            r_std = math.sqrt(sum((r - r_mean) ** 2 for r in rewards) / G) + 1e-6
+            grpo_pg = torch.tensor(0.0, device=device)
+            for seq_ids, r in zip(rollouts, rewards):
+                if len(seq_ids) < p_len + 2:
+                    continue
+                t_seq = torch.tensor([seq_ids], dtype=torch.long, device=device)
+                pi_lp = seq_logprob(model, t_seq, len(prompt_ids))
+                with torch.no_grad():
+                    ref_lp = seq_logprob(ref_model, t_seq, len(prompt_ids))
+                adv = (r - r_mean) / r_std
+                kl = (pi_lp - ref_lp).pow(2)
+                grpo_pg = grpo_pg + (-adv * pi_lp + 0.04 * kl).mean()
+            grpo_pg = grpo_pg / G
+            total_loss = 0.60 * total_loss + 0.40 * grpo_pg.clamp(min=-0.5, max=2.5)
+            reward_mean = r_mean
+            dpo_win_rate = round(sum(1 for r in rewards if r >= 0.35) / G * 100.0, 1)
+            dpo_margin = round(max(rewards) - min(rewards), 3)
         else:
             reward_mean = float(math.exp(-min(5.0, float(total_loss.item()))))
 
@@ -212,11 +294,20 @@ def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
         optimizer.step()
         scheduler.step()
 
+        with torch.no_grad():
+            val_loss = 0.0
+            for v_ids, vp_len, _, _ in val_encoded:
+                val_loss += float(-seq_logprob(model, v_ids, vp_len).mean().item())
+            val_loss /= max(1, len(val_encoded))
+
         metric = {
             "step": step,
             "totalSteps": args.steps,
             "loss": round(float(total_loss.item()), 4),
+            "valLoss": round(val_loss, 4),
             "rewardMean": round(reward_mean, 4),
+            "dpoWinRate": dpo_win_rate,
+            "dpoMargin": dpo_margin,
             "lr": round(float(scheduler.get_last_lr()[0]), 6),
             "elapsedSec": round(time.time() - t0, 2),
         }
@@ -228,12 +319,52 @@ def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
         {
             "base_model": args.base_model,
             "method": args.method,
+            "lora_rank": args.lora_rank,
             "vocab": tokenizer.vocab,
             "state_dict": model.state_dict(),
+            "base_state_dict": base_snapshot,
         },
         ckpt_path,
     )
-    print(f"Saved CUDA LoRA checkpoint to {ckpt_path}", flush=True)
+    print(f"Saved CUDA LoRA checkpoint (with base snapshot for A/B eval) to {ckpt_path}", flush=True)
+
+
+def run_cuda_inference(args: argparse.Namespace) -> None:
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
+    ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    vocab = ckpt["vocab"]
+    lora_rank = int(ckpt.get("lora_rank", 8))
+    tokenizer = SimpleScientificTokenizer(vocab=vocab)
+
+    t0 = time.perf_counter()
+    prompt_ids = tokenizer.encode(args.prompt, max_len=64, add_eos=False) + [tokenizer.sep_id]
+
+    tuned_model = CudaScientificTransformer(len(vocab), lora_rank=lora_rank).to(device)
+    tuned_model.load_state_dict(ckpt["state_dict"])
+    tuned_model.eval()
+    tuned_seq, tuned_prob = sample_rollout(tuned_model, prompt_ids, max_new=args.max_tokens, temperature=0.0, device=device)
+    tuned_text = tokenizer.decode(tuned_seq[len(prompt_ids):]).strip()
+
+    base_text = "(Base snapshot not stored in legacy checkpoint)"
+    base_prob = 0.0
+    if "base_state_dict" in ckpt:
+        base_model = CudaScientificTransformer(len(vocab), lora_rank=lora_rank).to(device)
+        base_model.load_state_dict(ckpt["base_state_dict"])
+        base_model.eval()
+        base_seq, base_prob = sample_rollout(base_model, prompt_ids, max_new=args.max_tokens, temperature=0.0, device=device)
+        base_text = tokenizer.decode(base_seq[len(prompt_ids):]).strip()
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    print(json.dumps({
+        "device": f"{device} ({gpu_name})",
+        "method": ckpt.get("method", "dpo"),
+        "baseOutput": base_text or "(empty)",
+        "tunedOutput": tuned_text or "(empty)",
+        "baseAvgProb": round(base_prob, 4),
+        "tunedAvgProb": round(tuned_prob, 4),
+        "elapsedMs": elapsed_ms,
+    }), flush=True)
 
 
 def run_hf_peft_cuda(args: argparse.Namespace, bundle: dict) -> None:
@@ -245,10 +376,8 @@ def run_hf_peft_cuda(args: argparse.Namespace, bundle: dict) -> None:
     tok = AutoTokenizer.from_pretrained(args.base_model)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    model = AutoModelForCausalLM.from_pretrained(
-        args.base_model,
-        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
-    ).to(device)
+    dtype = torch.bfloat16 if (torch.cuda.is_available() and torch.cuda.is_bf16_supported()) else torch.float32
+    model = AutoModelForCausalLM.from_pretrained(args.base_model, torch_dtype=dtype).to(device)
     if args.lora_rank > 0:
         lora_cfg = LoraConfig(r=args.lora_rank, lora_alpha=args.lora_rank * 2, target_modules=["q_proj", "v_proj"])
         model = get_peft_model(model, lora_cfg)
@@ -277,14 +406,22 @@ def run_hf_peft_cuda(args: argparse.Namespace, bundle: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--infer", action="store_true")
+    parser.add_argument("--checkpoint", default="")
+    parser.add_argument("--prompt", default="")
+    parser.add_argument("--max-tokens", type=int, default=44)
     parser.add_argument("--method", choices=["sft", "dpo", "grpo"], default="dpo")
     parser.add_argument("--base-model", default="arxiv-local-cuda")
-    parser.add_argument("--dataset", required=True)
-    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--dataset", default="")
+    parser.add_argument("--output-dir", default="")
     parser.add_argument("--steps", type=int, default=20)
     parser.add_argument("--lora-rank", type=int, default=8)
     parser.add_argument("--lr", type=float, default=3e-3)
     args = parser.parse_args()
+
+    if args.infer:
+        run_cuda_inference(args)
+        return
 
     with open(args.dataset, "r", encoding="utf-8") as f:
         bundle = json.load(f)

@@ -269,10 +269,23 @@ export interface CudaJobStatus {
     step?: number;
     totalSteps?: number;
     loss?: number;
+    valLoss?: number;
     rewardMean?: number;
+    dpoWinRate?: number;
+    dpoMargin?: number;
     lr?: number;
     elapsedSec?: number;
   };
+}
+
+export interface CudaInferResult {
+  device: string;
+  method: string;
+  baseOutput: string;
+  tunedOutput: string;
+  baseAvgProb: number;
+  tunedAvgProb: number;
+  elapsedMs: number;
 }
 
 export interface AgentStreamEvent {

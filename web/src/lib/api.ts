@@ -2,6 +2,7 @@ import type {
   AgentMode,
   AgentStreamEvent,
   CudaEnvironmentStatus,
+  CudaInferResult,
   CudaJobStatus,
   LlmProviderKind,
   MissionId,
@@ -199,4 +200,19 @@ export async function startCudaJob(payload: {
     }),
   );
   return data.job;
+}
+
+export async function inferCudaJob(payload: {
+  jobId: string;
+  prompt: string;
+  maxTokens?: number;
+}): Promise<CudaInferResult> {
+  const data = await jsonOrThrow<{ result: CudaInferResult }>(
+    await fetch('/api/cuda/infer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  );
+  return data.result;
 }

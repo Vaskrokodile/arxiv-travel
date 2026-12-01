@@ -17,7 +17,7 @@ import {
 } from './db.js';
 import { runResearchHarness } from './engine/agent-harness.js';
 import { buildMissionPublicView, importLiveArxivMission } from './engine/arxiv-importer.js';
-import { getCudaJob, listCudaJobs, probeCudaEnvironment, startCudaTrainingJob } from './engine/cuda-bridge.js';
+import { getCudaJob, inferCudaCheckpoint, listCudaJobs, probeCudaEnvironment, startCudaTrainingJob } from './engine/cuda-bridge.js';
 import { executeResearchTool } from './engine/research-tools.js';
 import { runRedTeamAudit } from './engine/temporal-guard.js';
 import { decryptReverseEngineeredPaper, getVaultCommitmentHash } from './engine/vault.js';
@@ -298,6 +298,19 @@ export function buildServer() {
       lr: parsed.data.lr,
     });
     return reply.code(202).send({ job });
+  });
+
+  const cudaInferSchema = z.object({
+    jobId: z.string().regex(/^cuda-[a-f0-9]{8}$/),
+    prompt: z.string().min(2).max(600),
+    maxTokens: z.number().int().min(8).max(96).optional(),
+  });
+
+  app.post('/api/cuda/infer', async (req, reply) => {
+    const parsed = cudaInferSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid CUDA inference payload' });
+    const result = await inferCudaCheckpoint(parsed.data);
+    return { result };
   });
 
   return app;

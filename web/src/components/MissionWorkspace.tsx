@@ -279,6 +279,7 @@ export function MissionWorkspace({
                 >
                   <option value="tree-search">Tree-Search + Ablation + Falsifier (Recommended)</option>
                   <option value="chronos-lab">Chronos-Lab Single-Path Agent</option>
+                  <option value="webgpu-local">WebGPU-Trained Local Checkpoint (Browser LM)</option>
                   <option value="live-llm">Live LLM (OpenAI / Anthropic / Gemini / Ollama)</option>
                 </select>
               </div>

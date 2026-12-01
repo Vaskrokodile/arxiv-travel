@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpenText, Compass, Cpu } from '@phosphor-icons/react';
+import { BookOpenText, Compass, Cpu, MagnifyingGlass, Trophy } from '@phosphor-icons/react';
 import type {
   AgentMode,
   LlmProviderKind,
@@ -19,12 +19,14 @@ import {
   invokeResearchTool,
   streamResearchHarness,
 } from './lib/api';
+import { BenchmarkArena, CommandPalette } from './components/ArenaAndPalette';
 import { ImportArxivModal } from './components/ImportArxivModal';
 import { MissionCatalog } from './components/MissionCatalog';
 import { MissionWorkspace } from './components/MissionWorkspace';
 import { TrainingStudio } from './components/TrainingStudio';
+import { listCheckpointsFromIndexedDb, ScientificBrowserLM } from './webgpu/trainer';
 
-type ActiveTab = 'catalog' | 'workspace' | 'studio';
+type ActiveTab = 'catalog' | 'workspace' | 'studio' | 'arena';
 
 export function App() {
   const [tab, setTab] = useState<ActiveTab>('catalog');
@@ -33,6 +35,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [isomorphMode, setIsomorphMode] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const [activeMission, setActiveMission] = useState<MissionPublic | null>(null);
   const [activeSession, setActiveSession] = useState<SessionRecord | null>(null);
@@ -59,6 +62,14 @@ export function App() {
 
   useEffect(() => {
     void refreshAll().finally(() => setLoading(false));
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const loadVaultState = async (sessionId: string) => {
@@ -97,7 +108,33 @@ export function App() {
   };
 
   const handleRunHarness = async () => {
-    if (!activeSession) return;
+    if (!activeSession || !activeMission) return;
+    if (mode === 'webgpu-local') {
+      setRunning(true);
+      try {
+        const ckpts = await listCheckpointsFromIndexedDb();
+        if (ckpts.length === 0) {
+          setStatusMessage('No saved WebGPU checkpoint in IndexedDB yet. Train a model in Training Studio first.');
+          return;
+        }
+        const latest = ckpts[0];
+        const lm = ScientificBrowserLM.deserialize(latest);
+        const prompt = `[ARXIV CUTOFF ${activeMission.cutoffDate}] ${activeMission.codename}:`;
+        const gen = lm.generateWithInspection(prompt, 36);
+        setThinkingText(`[WebGPU Checkpoint "${latest.name}"] Generated hypothesis:\n${gen.text}`);
+        const { session: updated } = await invokeResearchTool(activeSession.id, 'lab_notebook', {
+          action: 'set',
+          name: 'webgpu_hypothesis',
+          value: gen.text.slice(0, 120),
+          note: `Generated locally in-browser by ${latest.name}`,
+        });
+        setActiveSession(updated);
+        setStatusMessage(`WebGPU checkpoint "${latest.name}" ran local hypothesis synthesis and logged to Lab Notebook.`);
+      } finally {
+        setRunning(false);
+      }
+      return;
+    }
     setRunning(true);
     setThinkingText('');
     const ac = new AbortController();
@@ -226,6 +263,25 @@ export function App() {
               <Cpu size={14} />
               <span>Training Studio</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('arena')}
+              className={`flex items-center gap-1.5 rounded px-3 py-1.5 transition-colors ${
+                tab === 'arena' ? 'bg-accent-soft font-medium text-accent' : 'text-ink-soft hover:text-ink'
+              }`}
+            >
+              <Trophy size={14} />
+              <span>Arena</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="hidden sm:flex items-center gap-1.5 rounded border border-line bg-bg px-2.5 py-1 text-[11px] text-muted hover:border-accent hover:text-ink"
+              title="Command Palette (Ctrl+K)"
+            >
+              <MagnifyingGlass size={12} />
+              <span>Ctrl+K</span>
+            </button>
           </nav>
         </div>
       </header>
@@ -280,6 +336,23 @@ export function App() {
       )}
 
       {tab === 'studio' && <TrainingStudio sessions={sessions} />}
+
+      {tab === 'arena' && (
+        <BenchmarkArena
+          missions={missions}
+          sessions={sessions}
+          onResumeSession={handleResumeSession}
+        />
+      )}
+
+      <CommandPalette
+        open={paletteOpen}
+        missions={missions}
+        onClose={() => setPaletteOpen(false)}
+        onSelectMission={handleEnterMission}
+        onNavigate={(next) => setTab(next)}
+        onOpenImport={() => setImportOpen(true)}
+      />
 
       <ImportArxivModal
         open={importOpen}

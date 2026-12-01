@@ -59,8 +59,30 @@ export function ImportArxivModal({ open, onClose, onImported }: ImportArxivModal
         </div>
 
         <p className="mt-3 text-xs leading-relaxed text-ink-soft">
-          Fetches official metadata from <span className="font-mono">export.arxiv.org</span>, automatically sets the temporal cutoff to <span className="font-mono text-ink">submittedDate - 1 day</span>, indexes real pre-cutoff prior literature, and seals the paper inside an AES-256-GCM vault.
+          Fetches official metadata from <span className="font-mono">export.arxiv.org</span> (supporting both modern <span className="font-mono">YYMM.NNNNN</span> and pre-2007 legacy IDs like <span className="font-mono">hep-th/9711200</span>), sets <span className="font-mono text-ink">cutoffDate = submittedDate - 1 day</span>, indexes real pre-cutoff prior literature, and persists the sealed mission in SQLite.
         </p>
+
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {[
+            { id: 'hep-th/9711200', label: 'Maldacena AdS/CFT (1997)', expr: 'N / g^2', vars: 'N, g' },
+            { id: 'quant-ph/9508027', label: "Shor's Algorithm (1995)", expr: 'log(N)^3', vars: 'N' },
+            { id: 'math/0211159', label: 'Perelman Ricci Flow (2002)', expr: 'R + 2 * d', vars: 'R, d' },
+            { id: '2402.03300', label: 'DeepSeekMath GRPO (2024)', expr: '(r - mu) / sigma', vars: 'r, mu, sigma' },
+          ].map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => {
+                setArxivId(preset.id);
+                setExpr(preset.expr);
+                setVarsStr(preset.vars);
+              }}
+              className="rounded border border-line bg-bg px-2 py-1 font-mono text-[10px] text-ink-soft hover:border-accent hover:text-accent"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
           <div>
