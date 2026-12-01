@@ -5,6 +5,7 @@ import { SEALED_VAULTS } from '../data/vaults-sealed.js';
 import { getPreprintByIdStrict, saveSession, searchPreprintsStrict } from '../db.js';
 import { searchLiveArxivPreCutoff } from './arxiv-importer.js';
 import { evaluateSafeExpression } from './math-eval.js';
+import { evalBatchRust } from './rust-accel.js';
 import { isArxivIdAfterCutoff, scanForTemporalLeaks } from './temporal-guard.js';
 import { computeLineageAlignment, verifyBreakthroughSubmission } from './verifier.js';
 
@@ -127,13 +128,26 @@ export async function executeResearchTool(params: {
       const expression = String(args.expression ?? vault.canonicalExpression).trim();
       const sweepPoints = vault.testPoints;
       const samples: Array<{ input: Record<string, number>; value: number }> = [];
+      let engineUsed = 'typescript-ast';
+      let nativeElapsedUs: number | undefined;
       try {
-        for (const pt of sweepPoints) {
-          const val = evaluateSafeExpression(expression, pt);
-          samples.push({ input: pt, value: Number(val.toPrecision(6)) });
+        const rustRes = await evalBatchRust(expression, sweepPoints);
+        if (rustRes && rustRes.values.length === sweepPoints.length) {
+          engineUsed = 'rust-native-1.95';
+          nativeElapsedUs = rustRes.elapsedUs;
+          for (let i = 0; i < sweepPoints.length; i++) {
+            samples.push({ input: sweepPoints[i], value: Number(rustRes.values[i].toPrecision(6)) });
+          }
+        } else {
+          for (const pt of sweepPoints) {
+            const val = evaluateSafeExpression(expression, pt);
+            samples.push({ input: pt, value: Number(val.toPrecision(6)) });
+          }
         }
         result = {
           expression,
+          engine: engineUsed,
+          nativeElapsedUs,
           pointsEvaluated: samples.length,
           samples,
           stabilityAssessment:

@@ -18,6 +18,7 @@ import {
 import { runResearchHarness } from './engine/agent-harness.js';
 import { buildMissionPublicView, importLiveArxivMission } from './engine/arxiv-importer.js';
 import { getCudaJob, inferCudaCheckpoint, listCudaJobs, probeCudaEnvironment, startCudaTrainingJob } from './engine/cuda-bridge.js';
+import { getRustEngineStatus, rustWorker } from './engine/rust-accel.js';
 import { executeResearchTool } from './engine/research-tools.js';
 import { runRedTeamAudit } from './engine/temporal-guard.js';
 import { decryptReverseEngineeredPaper, getVaultCommitmentHash } from './engine/vault.js';
@@ -58,9 +59,15 @@ export function buildServer() {
   app.get('/api/health', async () => ({
     ok: true,
     service: 'arxiv-travel',
-    version: '1.0.0',
+    version: '1.2.0',
     missions: getAllMissionSeeds().length,
+    rustNativeReady: rustWorker.isAvailable(),
   }));
+
+  app.get('/api/engine/rust-status', async (req) => {
+    const bench = (req.query as { bench?: string }).bench === 'true';
+    return getRustEngineStatus(bench);
+  });
 
   app.get('/api/missions', async () => {
     const missions = getAllMissionSeeds().map((seed) =>
@@ -311,6 +318,10 @@ export function buildServer() {
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid CUDA inference payload' });
     const result = await inferCudaCheckpoint(parsed.data);
     return { result };
+  });
+
+  app.addHook('onClose', async () => {
+    rustWorker.shutdown();
   });
 
   return app;

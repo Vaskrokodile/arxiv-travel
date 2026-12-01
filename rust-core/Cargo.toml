@@ -1,0 +1,12 @@
+[package]
+name = "arxiv-travel-core"
+version = "1.0.0"
+edition = "2021"
+description = "Zero-dependency native Rust accelerator for arXiv Travel (batch AST math verification, scaling sweeps, anti-homoglyph temporal leak scanning, and simulation benchmarks)"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
