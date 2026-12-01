@@ -11,7 +11,12 @@ interface ParsedArxivEntry {
   category: string;
 }
 
-const ARXIV_ID_REGEX = /^(\d{4}\.\d{4,5})(v\d+)?$/;
+const MODERN_ARXIV_ID_REGEX = /^(\d{4}\.\d{4,5})(v\d+)?$/;
+const LEGACY_ARXIV_ID_REGEX = /^([a-z-]+(?:\.[a-z-]+)?\/\d{7})(v\d+)?$/i;
+
+function isValidArxivId(id: string): boolean {
+  return MODERN_ARXIV_ID_REGEX.test(id) || LEGACY_ARXIV_ID_REGEX.test(id);
+}
 
 function decodeXmlEntities(text: string): string {
   return text
@@ -118,8 +123,8 @@ export async function importLiveArxivMission(params: {
   bottleneckOverride?: string;
 }): Promise<{ seed: CuratedMissionSeed; vault: SealedMissionVault }> {
   const cleanId = params.arxivId.trim().replace(/^arXiv:/i, '').replace(/v\d+$/, '');
-  if (!ARXIV_ID_REGEX.test(cleanId)) {
-    throw new Error('Invalid arXiv ID format. Expected YYMM.NNNNN (e.g. 2305.18290 or 1706.03762).');
+  if (!isValidArxivId(cleanId)) {
+    throw new Error('Invalid arXiv ID format. Expected modern YYMM.NNNNN (e.g. 2305.18290) or legacy archive/YYMMNNN (e.g. hep-th/9711200, math/0211159).');
   }
 
   const url = `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(cleanId)}`;
@@ -146,7 +151,7 @@ export async function importLiveArxivMission(params: {
 
   const cutoffDate = minusOneDay(target.publishedDate);
   const year = Number(target.publishedDate.slice(0, 4));
-  const missionId = `arxiv-${cleanId.replace('.', '-')}`;
+  const missionId = `arxiv-${cleanId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
   // Fetch genuine pre-cutoff related arXiv papers strictly before cutoffDate!
   const titleKeywords = target.title

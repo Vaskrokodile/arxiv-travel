@@ -3,14 +3,17 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { z } from 'zod';
 import type { AgentMode, LlmProviderKind, MissionId, ToolName } from '../../shared/types.js';
-import { getAllMissionSeeds, getMissionSeed } from './data/missions-public.js';
+import { getAllMissionSeeds, getMissionSeed, registerDynamicMission, type CuratedMissionSeed } from './data/missions-public.js';
+import { registerDynamicVault, type SealedMissionVault } from './data/vaults-sealed.js';
 import {
   createSession,
   forkSessionAtStep,
   getDb,
   getSessionById,
   indexMissionPreprints,
+  listCustomMissions,
   listSessions,
+  saveCustomMission,
 } from './db.js';
 import { runResearchHarness } from './engine/agent-harness.js';
 import { buildMissionPublicView, importLiveArxivMission } from './engine/arxiv-importer.js';
@@ -27,6 +30,18 @@ function isOriginAllowed(origin: string | undefined): boolean {
 
 export function buildServer() {
   getDb();
+  // Hydrate persisted live-imported arXiv missions across server restarts
+  for (const row of listCustomMissions()) {
+    try {
+      const seed = JSON.parse(row.seedJson) as CuratedMissionSeed;
+      const vault = JSON.parse(row.vaultJson) as SealedMissionVault;
+      registerDynamicMission(seed);
+      registerDynamicVault(vault);
+      indexMissionPreprints(seed.id, seed.preprints ?? []);
+    } catch {
+      // skip malformed persisted mission
+    }
+  }
   const app = Fastify({ logger: false });
 
   app.register(cors, {
@@ -74,8 +89,9 @@ export function buildServer() {
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid arXiv import payload' });
     }
-    const { seed } = await importLiveArxivMission(parsed.data);
+    const { seed, vault } = await importLiveArxivMission(parsed.data);
     indexMissionPreprints(seed.id, seed.preprints);
+    saveCustomMission(seed.id, JSON.stringify(seed), JSON.stringify(vault));
     const commitmentHash = getVaultCommitmentHash(seed.id);
     return reply.code(201).send({ mission: buildMissionPublicView(seed, commitmentHash) });
   });

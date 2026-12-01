@@ -1,16 +1,17 @@
 import type { LlmProviderKind } from '../../../shared/types.js';
 
+export interface ProviderToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
 export interface ProviderMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
   toolCallId?: string;
   toolName?: string;
-}
-
-export interface ProviderToolCall {
-  id: string;
-  name: string;
-  args: Record<string, unknown>;
+  toolCalls?: ProviderToolCall[];
 }
 
 export interface ProviderCompletion {
@@ -26,19 +27,29 @@ export interface ProviderConfig {
   model?: string;
 }
 
-const ALLOWED_LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+const ALLOWED_LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
-function validateProviderUrl(urlStr: string): string {
+export function validateProviderUrl(urlStr: string): string {
   const parsed = new URL(urlStr);
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isBlockedPrivateOrMeta =
+    host === '0.0.0.0' ||
+    host === '::' ||
+    host === '::1' ||
+    host.startsWith('::ffff:') ||
+    host === 'metadata.google.internal' ||
+    /^\d+$/.test(host) ||
+    /^0x[0-9a-f]+$/i.test(host) ||
+    /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(host);
+
   if (parsed.protocol === 'https:') {
-    if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(host)) {
-      throw new Error('Blocked private RFC1918 endpoint over HTTPS.');
+    if (isBlockedPrivateOrMeta) {
+      throw new Error('Blocked private or metadata network endpoint over HTTPS.');
     }
-    return parsed.toString().replace(/\/$/, '');
+    return parsed.toString().replace(/\/+$/, '');
   }
   if (parsed.protocol === 'http:' && ALLOWED_LOCAL_HOSTS.has(host)) {
-    return parsed.toString().replace(/\/$/, '');
+    return parsed.toString().replace(/\/+$/, '');
   }
   throw new Error('Provider baseUrl must be https:// or local http://127.0.0.1 / http://localhost.');
 }
@@ -153,9 +164,25 @@ export async function callLlmProvider(
     const base = validateProviderUrl(cfg.baseUrl?.trim() || 'https://api.anthropic.com/v1');
     const model = cfg.model?.trim() || 'claude-3-5-sonnet-latest';
     const systemText = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
-    const nonSys = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
+    const anthropicMessages: Array<{ role: 'user' | 'assistant'; content: unknown }> = [];
+    for (const m of messages) {
+      if (m.role === 'system') continue;
+      if (m.role === 'user') {
+        anthropicMessages.push({ role: 'user', content: m.content });
+      } else if (m.role === 'assistant') {
+        const blocks: unknown[] = [];
+        if (m.content) blocks.push({ type: 'text', text: m.content });
+        for (const tc of m.toolCalls ?? []) {
+          blocks.push({ type: 'tool_use', id: tc.id, name: tc.name, input: tc.args });
+        }
+        anthropicMessages.push({ role: 'assistant', content: blocks.length > 0 ? blocks : m.content });
+      } else if (m.role === 'tool') {
+        anthropicMessages.push({
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: m.toolCallId ?? 'tool', content: m.content }],
+        });
+      }
+    }
     const res = await fetch(`${base}/messages`, {
       method: 'POST',
       signal,
@@ -166,9 +193,9 @@ export async function callLlmProvider(
       },
       body: JSON.stringify({
         model,
-        max_tokens: 1400,
+        max_tokens: 1600,
         system: systemText,
-        messages: nonSys,
+        messages: anthropicMessages,
         tools: TOOL_SPECS.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })),
       }),
     });
@@ -181,7 +208,7 @@ export async function callLlmProvider(
     const reasoning = blocks.filter((b) => b.type === 'thinking').map((b) => b.thinking ?? '').join('\n') || undefined;
     const toolCalls = blocks
       .filter((b) => b.type === 'tool_use' && b.name)
-      .map((b) => ({ id: b.id ?? 'call', name: b.name!, args: b.input ?? {} }));
+      .map((b, i) => ({ id: b.id ?? `call_${i}`, name: b.name!, args: b.input ?? {} }));
     return { content, reasoning, toolCalls };
   }
 
@@ -189,12 +216,31 @@ export async function callLlmProvider(
     const base = validateProviderUrl(cfg.baseUrl?.trim() || 'https://generativelanguage.googleapis.com/v1beta');
     const model = cfg.model?.trim() || 'gemini-2.5-flash';
     const systemText = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
-    const contents = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
-      }));
+    const contents: Array<{ role: 'user' | 'model'; parts: unknown[] }> = [];
+    for (const m of messages) {
+      if (m.role === 'system') continue;
+      if (m.role === 'user') {
+        contents.push({ role: 'user', parts: [{ text: m.content }] });
+      } else if (m.role === 'assistant') {
+        const parts: unknown[] = [];
+        if (m.content) parts.push({ text: m.content });
+        for (const tc of m.toolCalls ?? []) {
+          parts.push({ functionCall: { name: tc.name, args: tc.args } });
+        }
+        contents.push({ role: 'model', parts: parts.length > 0 ? parts : [{ text: '' }] });
+      } else if (m.role === 'tool') {
+        let respObj: Record<string, unknown> = { output: m.content };
+        try {
+          respObj = JSON.parse(m.content) as Record<string, unknown>;
+        } catch {
+          // keep wrapped
+        }
+        contents.push({
+          role: 'user',
+          parts: [{ functionResponse: { name: m.toolName ?? 'tool', response: respObj } }],
+        });
+      }
+    }
     const res = await fetch(`${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
       signal,
@@ -220,12 +266,30 @@ export async function callLlmProvider(
     return { content, reasoning, toolCalls };
   }
 
-  // OpenAI-compatible (OpenAI, DeepSeek, OpenRouter, Ollama)
+  // OpenAI-compatible (OpenAI, DeepSeek, OpenRouter, Ollama) with proper tool_calls & role: 'tool'
   const defaultBase = provider === 'ollama' ? 'http://127.0.0.1:11434/v1' : 'https://api.openai.com/v1';
   const base = validateProviderUrl(cfg.baseUrl?.trim() || process.env.LLM_BASE_URL || defaultBase);
   const model = cfg.model?.trim() || process.env.LLM_MODEL || (provider === 'ollama' ? 'qwen2.5:7b' : 'gpt-4o-mini');
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const wireMessages = messages.map((m) => {
+    if (m.role === 'tool') {
+      return { role: 'tool', tool_call_id: m.toolCallId ?? 'call_0', content: m.content };
+    }
+    if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
+      return {
+        role: 'assistant',
+        content: m.content || null,
+        tool_calls: m.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+        })),
+      };
+    }
+    return { role: m.role, content: m.content };
+  });
 
   const res = await fetch(`${base}/chat/completions`, {
     method: 'POST',
@@ -234,10 +298,7 @@ export async function callLlmProvider(
     body: JSON.stringify({
       model,
       temperature: 0.2,
-      messages: messages.map((m) => ({
-        role: m.role === 'tool' ? 'user' : m.role,
-        content: m.role === 'tool' ? `[Tool ${m.toolName ?? ''} output]: ${m.content}` : m.content,
-      })),
+      messages: wireMessages,
       tools: TOOL_SPECS.map((t) => ({ type: 'function', function: t })),
     }),
   });

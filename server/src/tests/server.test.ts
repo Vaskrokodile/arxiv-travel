@@ -3,6 +3,7 @@ import { CURATED_MISSIONS } from '../data/missions-public.js';
 import { SEALED_VAULTS } from '../data/vaults-sealed.js';
 import { getDb, resetDbForTests } from '../db.js';
 import { isArxivIdAfterCutoff, runRedTeamAudit, scanForTemporalLeaks } from '../engine/temporal-guard.js';
+import { validateProviderUrl } from '../engine/providers.js';
 import { verifyBreakthroughSubmission } from '../engine/verifier.js';
 import { buildServer } from '../index.js';
 
@@ -22,10 +23,31 @@ describe('arXiv Travel — Temporal Guard, Verifier & Sealed Vault Lifecycle', (
     resetDbForTests();
   });
 
-  it('blocks post-cutoff arXiv IDs, future years, and anachronistic paper terms across all 8 missions', () => {
-    expect(isArxivIdAfterCutoff('1706.03762', '2017-06-11')).toBe(false); // same month checked by exact ID
+  it('blocks post-cutoff arXiv IDs, same-month seq IDs, legacy pre-2007 IDs, Unicode homoglyphs, and SSRF URLs', () => {
+    // Same-month sequential blocking against target paper ID!
+    expect(isArxivIdAfterCutoff('1706.03762', '2017-06-11', '1706.03762')).toBe(true);
+    expect(isArxivIdAfterCutoff('1706.03763', '2017-06-11', '1706.03762')).toBe(true);
+    expect(isArxivIdAfterCutoff('1706.01000', '2017-06-11', '1706.03762')).toBe(false);
     expect(isArxivIdAfterCutoff('1707.00001', '2017-06-11')).toBe(true);
     expect(isArxivIdAfterCutoff('1409.0473', '2017-06-11')).toBe(false);
+
+    // Pre-2007 legacy arXiv IDs
+    expect(isArxivIdAfterCutoff('hep-th/9711200', '1997-10-31')).toBe(true);
+    expect(isArxivIdAfterCutoff('hep-th/9711200', '1998-01-01')).toBe(false);
+
+    // Zero-width, spaced-letter, and Cyrillic homoglyph smuggling
+    const zwSmuggle = scanForTemporalLeaks('attention-1706', 'We build a Tr\u200bans\u200bformer model.');
+    expect(zwSmuggle.clean).toBe(false);
+    const spacedSmuggle = scanForTemporalLeaks('attention-1706', 'Apply the T r a n s f o r m e r architecture.');
+    expect(spacedSmuggle.clean).toBe(false);
+    const cyrillicSmuggle = scanForTemporalLeaks('attention-1706', 'Using Tr\u0430nsform\u0435r attention.');
+    expect(cyrillicSmuggle.clean).toBe(false);
+
+    // SSRF protection
+    expect(() => validateProviderUrl('https://169.254.169.254/latest/meta-data')).toThrow();
+    expect(() => validateProviderUrl('https://0.0.0.0/v1')).toThrow();
+    expect(() => validateProviderUrl('https://metadata.google.internal/v1')).toThrow();
+    expect(validateProviderUrl('http://127.0.0.1:11434/v1')).toBe('http://127.0.0.1:11434/v1');
 
     for (const m of CURATED_MISSIONS) {
       const report = runRedTeamAudit(m.id);

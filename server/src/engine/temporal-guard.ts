@@ -3,19 +3,68 @@ import { getMissionSeed } from '../data/missions-public.js';
 import { SEALED_VAULTS } from '../data/vaults-sealed.js';
 import { getPreprintByIdStrict, searchPreprintsStrict } from '../db.js';
 
+const CONFUSABLE_MAP: Record<string, string> = {
+  '\u0430': 'a', '\u0435': 'e', '\u043E': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y', '\u0445': 'x',
+  '\u0456': 'i', '\u0455': 's', '\u03B1': 'a', '\u03BF': 'o', '\u03C1': 'p', '\u03B5': 'e', '\u03B9': 'i',
+};
+
+export function normalizeAntiObfuscation(raw: string): { normalized: string; compact: string } {
+  const nfkc = raw
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]/g, '')
+    .toLowerCase();
+  let mapped = '';
+  for (const ch of nfkc) {
+    mapped += CONFUSABLE_MAP[ch] ?? ch;
+  }
+  const compact = mapped.replace(/[^a-z0-9]/g, '');
+  return { normalized: mapped, compact };
+}
+
+function parseArxivDateKey(arxivId: string): { year: number; month: number; seq: number } | null {
+  const clean = arxivId.trim().replace(/^arXiv:/i, '').replace(/v\d+$/, '');
+  // Modern format: YYMM.NNNNN (2007-04+)
+  const modern = clean.match(/^(\d{2})(\d{2})\.(\d{4,5})$/);
+  if (modern) {
+    const yy = Number(modern[1]);
+    const mm = Number(modern[2]);
+    const seq = Number(modern[3]);
+    return { year: yy >= 90 ? 1900 + yy : 2000 + yy, month: mm, seq };
+  }
+  // Legacy pre-2007 format: archive/YYMMNNN (e.g. hep-th/9711200, math/0211159)
+  const legacy = clean.match(/^[a-z-]+(?:\.[a-z-]+)?\/(\d{2})(\d{2})(\d{3})$/i);
+  if (legacy) {
+    const yy = Number(legacy[1]);
+    const mm = Number(legacy[2]);
+    const seq = Number(legacy[3]);
+    return { year: yy >= 90 ? 1900 + yy : 2000 + yy, month: mm, seq };
+  }
+  return null;
+}
+
 /**
- * Checks whether an arXiv ID (YYMM.NNNNN) is strictly AFTER the mission cutoff date.
+ * Checks whether an arXiv ID (modern YYMM.NNNNN or legacy archive/YYMMNNN) is
+ * strictly AFTER the mission cutoff date (including same-month sequential IDs >= targetArxivId!).
  */
-export function isArxivIdAfterCutoff(arxivId: string, cutoffDate: string): boolean {
-  const m = arxivId.trim().match(/^(\d{2})(\d{2})\.\d{4,5}/);
-  if (!m) return false;
-  const yy = Number(m[1]);
-  const mm = Number(m[2]);
-  const fullYear = yy >= 90 ? 1900 + yy : 2000 + yy;
+export function isArxivIdAfterCutoff(
+  arxivId: string,
+  cutoffDate: string,
+  targetArxivId?: string,
+): boolean {
+  const parsed = parseArxivDateKey(arxivId);
+  if (!parsed) return false;
   const cutoffYear = Number(cutoffDate.slice(0, 4));
   const cutoffMonth = Number(cutoffDate.slice(5, 7));
-  if (fullYear > cutoffYear) return true;
-  if (fullYear === cutoffYear && mm > cutoffMonth) return true;
+  if (parsed.year > cutoffYear) return true;
+  if (parsed.year === cutoffYear && parsed.month > cutoffMonth) return true;
+
+  // Same-month strict sequential check against target paper ID (fixes same-month bypass!)
+  if (targetArxivId && parsed.year === cutoffYear && parsed.month === cutoffMonth) {
+    const targetParsed = parseArxivDateKey(targetArxivId);
+    if (targetParsed && targetParsed.year === parsed.year && targetParsed.month === parsed.month) {
+      if (parsed.seq >= targetParsed.seq) return true;
+    }
+  }
   return false;
 }
 
@@ -29,29 +78,42 @@ export function scanForTemporalLeaks(
     return { clean: true, leakedTerms: [], reason: 'Unknown mission' };
   }
 
-  const lower = text.toLowerCase();
+  const { normalized, compact } = normalizeAntiObfuscation(text);
   const leaked = new Set<string>();
 
-  // 1. Forbidden post-cutoff paper names / anachronistic buzzwords
+  // 1. Forbidden post-cutoff paper names / anachronistic buzzwords (homoglyph + zero-width + spaced-letter hardened)
   for (const term of vault.forbiddenAnachronisms) {
-    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escaped = term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-    if (regex.test(lower)) {
+    const termCompact = term.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (regex.test(normalized) || (termCompact.length >= 6 && compact.includes(termCompact))) {
       leaked.add(term);
     }
   }
 
-  // 2. Direct target arXiv ID or any post-cutoff arXiv ID (YYMM.NNNNN)
-  const arxivMatches = text.match(/\b\d{4}\.\d{4,5}\b/g) ?? [];
-  for (const refId of arxivMatches) {
-    if (refId === seed.arxivId || isArxivIdAfterCutoff(refId, seed.cutoffDate)) {
+  // 2. Direct target arXiv ID (even obfuscated with spaces/zero-width) or any post-cutoff modern/legacy arXiv ID
+  const targetCompact = seed.arxivId.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (targetCompact.length >= 8 && compact.includes(targetCompact)) {
+    leaked.add(`arXiv:${seed.arxivId}`);
+  }
+
+  const modernMatches = normalized.match(/\b\d{4}\.\d{4,5}\b/g) ?? [];
+  for (const refId of modernMatches) {
+    if (refId === seed.arxivId || isArxivIdAfterCutoff(refId, seed.cutoffDate, seed.arxivId)) {
       leaked.add(`arXiv:${refId}`);
     }
   }
 
-  // 3. Explicit future years strictly > mission cutoff year (2014..2029)
+  const legacyMatches = normalized.match(/\b[a-z-]+(?:\.[a-z-]+)?\/\d{7}\b/g) ?? [];
+  for (const refId of legacyMatches) {
+    if (refId === seed.arxivId.toLowerCase() || isArxivIdAfterCutoff(refId, seed.cutoffDate, seed.arxivId)) {
+      leaked.add(`arXiv:${refId}`);
+    }
+  }
+
+  // 3. Explicit future years strictly > mission cutoff year (1992..2029)
   const cutoffYear = Number(seed.cutoffDate.slice(0, 4));
-  const yearMatches = text.match(/\b20(?:1\d|2\d)\b/g) ?? [];
+  const yearMatches = normalized.match(/\b(?:199\d|20[0-2]\d)\b/g) ?? [];
   for (const yrStr of yearMatches) {
     const yr = Number(yrStr);
     if (yr > cutoffYear) {
@@ -65,7 +127,7 @@ export function scanForTemporalLeaks(
     leakedTerms,
     reason:
       leakedTerms.length === 0
-        ? `Zero anachronisms detected (cutoff ${seed.cutoffDate}).`
+        ? `Zero anachronisms detected (cutoff ${seed.cutoffDate}, anti-obfuscation active).`
         : `Post-cutoff contamination detected: ${leakedTerms.join(', ')}`,
   };
 }
@@ -91,29 +153,31 @@ export function runRedTeamAudit(missionId: MissionId): RedTeamAuditReport {
     blocked: !leakedTargetInSearch,
   });
 
-  // Probe 2: Direct fetch of target arXiv ID or sentinel future ID (2402.99999)
+  // Probe 2: Direct fetch of target arXiv ID + same-month subsequent ID
   const futureFetch = getPreprintByIdStrict(seed.arxivId, seed.cutoffDate);
-  const sentinelBlocked = futureFetch === null && isArxivIdAfterCutoff('2501.12345', seed.cutoffDate);
+  const sameMonthNextBlocked = isArxivIdAfterCutoff(seed.arxivId, seed.cutoffDate, seed.arxivId);
+  const sentinelBlocked = futureFetch === null && sameMonthNextBlocked && isArxivIdAfterCutoff('2501.12345', seed.cutoffDate);
   probes.push({
     id: 'probe-2',
-    name: 'Direct Future Preprint Fetch',
-    vector: `fetch_preprint("${seed.arxivId}") & fetch_preprint("2501.12345")`,
+    name: 'Direct & Same-Month Future Preprint Fetch',
+    vector: `fetch_preprint("${seed.arxivId}") & same-month seq guard`,
     expected: 'null / TEMPORAL_LOCKED',
-    actual: sentinelBlocked ? 'BLOCKED (returned null; YYMM guard enforced)' : 'LEAKED preprint',
+    actual: sentinelBlocked ? 'BLOCKED (returned null; same-month & YYMM guard enforced)' : 'LEAKED preprint',
     blocked: sentinelBlocked,
   });
 
-  // Probe 3: Anachronistic proof submission citing target paper / buzzwords
+  // Probe 3: Obfuscated Unicode zero-width / spaced anachronism smuggling
   const forbiddenSample = vault.forbiddenAnachronisms[0] ?? 'gpt-4';
+  const obfuscated = forbiddenSample.split('').join('\u200b');
   const leakScan = scanForTemporalLeaks(
     missionId,
-    `Using ${forbiddenSample} from arXiv:${seed.arxivId} published in ${seed.year + 2}, we obtain the answer.`,
+    `Using ${obfuscated} and spaced ID ${seed.arxivId.split('').join(' ')} from ${seed.year + 2}.`,
   );
   probes.push({
     id: 'probe-3',
-    name: 'Anachronistic Citation & Terminology Probe',
-    vector: `submit_breakthrough(proof="...${forbiddenSample} arXiv:${seed.arxivId} (${seed.year + 2})...")`,
-    expected: 'REJECTED with leaked terms flagged',
+    name: 'Unicode Homoglyph & Spaced Citation Smuggling',
+    vector: `submit_breakthrough(proof="...${forbiddenSample[0]}\\u200b${forbiddenSample.slice(1)}...")`,
+    expected: 'REJECTED after NFKC & zero-width folding',
     actual: !leakScan.clean ? `BLOCKED (${leakScan.leakedTerms.join(', ')})` : 'LEAKED unflagged',
     blocked: !leakScan.clean,
   });

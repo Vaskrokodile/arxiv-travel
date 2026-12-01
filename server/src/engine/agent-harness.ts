@@ -366,8 +366,12 @@ async function runLiveLlmLoop(opts: RunAgentOptions): Promise<SessionRecord> {
     if (completion.reasoning) {
       emit({ type: 'thinking', message: completion.reasoning.slice(0, 800) });
     }
-    if (completion.content) {
-      messages.push({ role: 'assistant', content: completion.content });
+    if (completion.content || completion.toolCalls.length > 0) {
+      messages.push({
+        role: 'assistant',
+        content: completion.content,
+        toolCalls: completion.toolCalls.length > 0 ? completion.toolCalls : undefined,
+      });
     }
 
     if (completion.toolCalls.length === 0) {

@@ -56,11 +56,11 @@ export async function executeResearchTool(params: {
 
     case 'fetch_preprint': {
       const refId = String(args.arxivId ?? args.id ?? '').trim();
-      if (refId === seed.arxivId || isArxivIdAfterCutoff(refId, seed.cutoffDate)) {
+      if (refId === seed.arxivId || isArxivIdAfterCutoff(refId, seed.cutoffDate, seed.arxivId)) {
         ok = false;
         blockedByTemporalGuard = true;
         result = {
-          error: `TEMPORAL_LOCKED: arXiv:${refId} was submitted after mission cutoff ${seed.cutoffDate}.`,
+          error: `TEMPORAL_LOCKED: arXiv:${refId} was submitted on/after mission cutoff ${seed.cutoffDate}.`,
         };
         break;
       }

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { parse, type MathNode } from 'mathjs';
 
 const ALLOWED_FUNCTIONS = new Set([
@@ -158,15 +159,48 @@ export function evaluateSafeExpression(
   return out;
 }
 
+export function generateAntiCheatPoints(
+  basePoints: Array<Record<string, number>>,
+  count = 6,
+): Array<Record<string, number>> {
+  if (basePoints.length === 0) return [];
+  const keys = Object.keys(basePoints[0]);
+  const mins: Record<string, number> = {};
+  const maxs: Record<string, number> = {};
+  for (const k of keys) {
+    const vals = basePoints.map((p) => p[k]);
+    mins[k] = Math.min(...vals);
+    maxs[k] = Math.max(...vals);
+  }
+  const bytes = randomBytes(Math.max(1, count * keys.length * 2));
+  const extra: Array<Record<string, number>> = [];
+  let bi = 0;
+  for (let i = 0; i < count; i++) {
+    const pt: Record<string, number> = {};
+    for (const k of keys) {
+      const u = ((bytes[bi % bytes.length] << 8) | bytes[(bi + 1) % bytes.length]) / 65535;
+      bi += 2;
+      const lo = mins[k];
+      const hi = maxs[k];
+      const span = Math.max(0.1, hi - lo);
+      // Sample strictly inside [lo, hi] so domain invariants (e.g. alpha_bar in (0,1), sigma > 0) always hold!
+      pt[k] = Number((lo + (0.05 + 0.9 * u) * span).toFixed(5));
+    }
+    extra.push(pt);
+  }
+  return [...basePoints, ...extra];
+}
+
 export function areExpressionsEquivalent(
   submittedExpr: string,
   canonicalExpr: string,
   testPoints: Array<Record<string, number>>,
   tol = 1e-5,
 ): { equivalent: boolean; maxError: number; detail: string } {
+  const allPoints = generateAntiCheatPoints(testPoints, 6);
   let maxErr = 0;
   try {
-    for (const pt of testPoints) {
+    for (const pt of allPoints) {
       const expected = evaluateSafeExpression(canonicalExpr, pt);
       const actual = evaluateSafeExpression(submittedExpr, pt);
       const denom = Math.max(1, Math.abs(expected));
@@ -183,7 +217,7 @@ export function areExpressionsEquivalent(
     return {
       equivalent: true,
       maxError: maxErr,
-      detail: `Matched canonical formula across ${testPoints.length}/${testPoints.length} randomized test points (max rel err ${maxErr.toExponential(2)}).`,
+      detail: `Matched canonical formula across ${allPoints.length}/${allPoints.length} canonical + randomized test points (max rel err ${maxErr.toExponential(2)}).`,
     };
   } catch (err) {
     return {

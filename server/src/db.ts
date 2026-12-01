@@ -77,6 +77,13 @@ export function getDb(customPath?: string): DatabaseSync {
       citations_pre_cutoff INTEGER DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS custom_missions (
+      mission_id TEXT PRIMARY KEY,
+      seed_json TEXT NOT NULL,
+      vault_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE VIRTUAL TABLE IF NOT EXISTS preprints_fts USING fts5(
       id UNINDEXED,
       mission_id UNINDEXED,
@@ -413,5 +420,26 @@ export function listHarvestedRollouts(missionId: MissionId, limit = 8): Array<{
     prompt: String(r.prompt),
     rejectedText: String(r.rejected_text),
     failureReason: String(r.failure_reason),
+  }));
+}
+
+export function saveCustomMission(missionId: string, seedJson: string, vaultJson: string): void {
+  const conn = getDb();
+  conn
+    .prepare(
+      `INSERT OR REPLACE INTO custom_missions (mission_id, seed_json, vault_json, created_at) VALUES (?, ?, ?, ?)`,
+    )
+    .run(missionId, seedJson, vaultJson, new Date().toISOString());
+}
+
+export function listCustomMissions(): Array<{ missionId: string; seedJson: string; vaultJson: string }> {
+  const conn = getDb();
+  const rows = conn
+    .prepare(`SELECT mission_id, seed_json, vault_json FROM custom_missions ORDER BY created_at ASC`)
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    missionId: String(r.mission_id),
+    seedJson: String(r.seed_json),
+    vaultJson: String(r.vault_json),
   }));
 }
