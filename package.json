@@ -1,0 +1,21 @@
+{
+  "name": "arxiv-travel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Temporal scientific discovery sandbox for arXiv papers: travel to the day before a landmark preprint was submitted, solve the research bottleneck with frozen literature & lab tools, unlock AES-256-GCM reverse-engineered derivations, and train via Browser WebGPU or Local CUDA PyTorch.",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c red,cyan \"npm --workspace=server run dev\" \"npm --workspace=web run dev\"",
+    "build": "npm --workspace=server run build && npm --workspace=web run build",
+    "typecheck": "npm --workspace=server run typecheck && npm --workspace=web run typecheck",
+    "test": "npm --workspace=server run test && npm --workspace=web run test",
+    "bench": "npm --workspace=server run bench",
+    "mcp": "npm --workspace=server run mcp"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

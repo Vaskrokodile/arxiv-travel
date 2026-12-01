@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+data/
+server/data/
+.env
+*.log
+__pycache__/
+*.pyc

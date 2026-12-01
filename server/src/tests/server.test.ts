@@ -1,0 +1,133 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CURATED_MISSIONS } from '../data/missions-public.js';
+import { SEALED_VAULTS } from '../data/vaults-sealed.js';
+import { getDb, resetDbForTests } from '../db.js';
+import { isArxivIdAfterCutoff, runRedTeamAudit, scanForTemporalLeaks } from '../engine/temporal-guard.js';
+import { verifyBreakthroughSubmission } from '../engine/verifier.js';
+import { buildServer } from '../index.js';
+
+describe('arXiv Travel — Temporal Guard, Verifier & Sealed Vault Lifecycle', () => {
+  let app: ReturnType<typeof buildServer>;
+
+  beforeAll(async () => {
+    process.env.ARXIV_TRAVEL_DB_PATH = ':memory:';
+    resetDbForTests();
+    getDb(':memory:');
+    app = buildServer();
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    resetDbForTests();
+  });
+
+  it('blocks post-cutoff arXiv IDs, future years, and anachronistic paper terms across all 8 missions', () => {
+    expect(isArxivIdAfterCutoff('1706.03762', '2017-06-11')).toBe(false); // same month checked by exact ID
+    expect(isArxivIdAfterCutoff('1707.00001', '2017-06-11')).toBe(true);
+    expect(isArxivIdAfterCutoff('1409.0473', '2017-06-11')).toBe(false);
+
+    for (const m of CURATED_MISSIONS) {
+      const report = runRedTeamAudit(m.id);
+      expect(report.zeroLeaks).toBe(true);
+      expect(report.passedCount).toBe(5);
+
+      const leak = scanForTemporalLeaks(m.id, `Cite arXiv:${m.arxivId} from ${m.year + 2}`);
+      expect(leak.clean).toBe(false);
+    }
+  });
+
+  it('verifies all 8 curated canonical equations and rejects naive baselines & anachronisms', () => {
+    for (const m of CURATED_MISSIONS) {
+      const vault = SEALED_VAULTS[m.id];
+      const passRes = verifyBreakthroughSubmission({
+        missionId: m.id,
+        expression: vault.canonicalExpression,
+        proof: vault.canonicalProofText,
+      });
+      expect(passRes.passed, `Expected ${m.id} canonical submission to pass: ${passRes.feedback}`).toBe(true);
+
+      const naiveRes = verifyBreakthroughSubmission({
+        missionId: m.id,
+        expression: vault.naiveHypothesis.expression,
+        proof: vault.canonicalProofText,
+      });
+      expect(naiveRes.passed).toBe(false);
+
+      const leakRes = verifyBreakthroughSubmission({
+        missionId: m.id,
+        expression: vault.canonicalExpression,
+        proof: `${vault.canonicalProofText} As introduced in ${vault.forbiddenAnachronisms[0]} (arXiv:${m.arxivId}).`,
+      });
+      expect(leakRes.passed).toBe(false);
+      expect(leakRes.temporalClean).toBe(false);
+    }
+  });
+
+  it('enforces HTTP 423 Locked -> Tree-Search + on-policy DPO harvest -> HTTP 200 Unlocked -> Fork@k', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/sessions',
+      payload: { missionId: 'attention-1706', mode: 'tree-search' },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const { session } = createRes.json() as { session: { id: string } };
+
+    // 1. Sealed vault must return 423 Locked before solving
+    const lockedRes = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${session.id}/reverse-engineer`,
+    });
+    expect(lockedRes.statusCode).toBe(423);
+    const lockedBody = lockedRes.json() as { locked: boolean; vaultCommitmentHash: string };
+    expect(lockedBody.locked).toBe(true);
+    expect(lockedBody.vaultCommitmentHash).toHaveLength(64);
+
+    // 2. Run Parallel 3-Branch Tree-Search via SSE
+    const runRes = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${session.id}/run-agent`,
+      payload: { mode: 'tree-search' },
+    });
+    expect(runRes.statusCode).toBe(200);
+    expect(runRes.body).toContain('"type":"unlocked"');
+
+    // 3. Vault must now decrypt with 200 OK and include on-policy harvested DPO negatives + PRM steps
+    const unlockedRes = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${session.id}/reverse-engineer`,
+    });
+    expect(unlockedRes.statusCode).toBe(200);
+    const unlockedBody = unlockedRes.json() as {
+      locked: boolean;
+      dossier: {
+        arxivId: string;
+        trainingCorpus: {
+          preferencePairs: Array<{ source: string }>;
+          prmSteps: unknown[];
+          grpoPrompts: unknown[];
+        };
+      };
+    };
+    expect(unlockedBody.locked).toBe(false);
+    expect(unlockedBody.dossier.arxivId).toBe('1706.03762');
+    expect(unlockedBody.dossier.trainingCorpus.preferencePairs.some((p) => p.source === 'on-policy-pruned')).toBe(true);
+    expect(unlockedBody.dossier.trainingCorpus.prmSteps.length).toBeGreaterThanOrEqual(3);
+    expect(unlockedBody.dossier.trainingCorpus.grpoPrompts.length).toBeGreaterThanOrEqual(1);
+
+    // 4. Fork session at step 3
+    const forkRes = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${session.id}/fork`,
+      payload: { step: 3 },
+    });
+    expect(forkRes.statusCode).toBe(201);
+    const { session: forked } = forkRes.json() as {
+      session: { id: string; parentSessionId: string; forkedAtStep: number; traces: unknown[]; unlocked: boolean };
+    };
+    expect(forked.parentSessionId).toBe(session.id);
+    expect(forked.forkedAtStep).toBe(3);
+    expect(forked.traces).toHaveLength(3);
+    expect(forked.unlocked).toBe(false);
+  });
+});

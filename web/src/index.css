@@ -1,0 +1,48 @@
+@import "tailwindcss";
+@import "@fontsource/geist-sans/400.css";
+@import "@fontsource/geist-sans/500.css";
+@import "@fontsource/geist-sans/600.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "katex/dist/katex.min.css";
+
+@theme {
+  --font-sans: "Geist Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Authentic arXiv Cornell Crimson & Archival Preprint Palette */
+  --color-bg: #FAF9F7;
+  --color-surface: #FFFFFF;
+  --color-surface-alt: #F3F1EC;
+  --color-ink: #141413;
+  --color-ink-soft: #4A4843;
+  --color-muted: #78746B;
+  --color-line: #E5E2DC;
+  --color-accent: #B31B1B;
+  --color-accent-soft: #FDF2F2;
+  --color-verified: #15803D;
+  --color-verified-soft: #F0FDF4;
+  --color-amber: #B45309;
+  --color-amber-soft: #FFFBEB;
+  --color-danger: #991B1B;
+  --color-danger-soft: #FEF2F2;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-bg);
+    color: var(--color-ink);
+  }
+}
+
+.katex-display {
+  margin: 0.45rem 0 !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
