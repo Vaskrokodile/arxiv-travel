@@ -18,6 +18,7 @@ import {
 import { runResearchHarness } from './engine/agent-harness.js';
 import { buildMissionPublicView, importLiveArxivMission } from './engine/arxiv-importer.js';
 import { getCudaJob, inferCudaCheckpoint, listCudaJobs, probeCudaEnvironment, startCudaTrainingJob } from './engine/cuda-bridge.js';
+import { synthesizeSimulationDataset } from './engine/dataset-synthesizer.js';
 import { getRustEngineStatus, rustWorker } from './engine/rust-accel.js';
 import { executeResearchTool } from './engine/research-tools.js';
 import { runRedTeamAudit } from './engine/temporal-guard.js';
@@ -257,6 +258,38 @@ export function buildServer() {
     return { locked: false, dossier };
   });
 
+  // Frontier Simulation-to-Dataset Export (Agentic Multi-Turn SFT, Contrastive DPO, PRM, GRPO)
+  app.get('/api/sessions/:id/dataset-export', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const format = String((req.query as { format?: string }).format ?? 'bundle');
+    const session = getSessionById(id);
+    if (!session) return reply.code(404).send({ error: 'Session not found' });
+    if (!session.unlocked) {
+      return reply.code(423).send({
+        locked: true,
+        error: 'Session must be solved & unlocked before exporting its synthesized simulation dataset.',
+      });
+    }
+    const dataset = synthesizeSimulationDataset(session);
+    if (format === 'agentic-sft') {
+      reply.header('Content-Type', 'application/jsonl; charset=utf-8');
+      return dataset.agenticSft.map((row) => JSON.stringify(row)).join('\n');
+    }
+    if (format === 'dpo') {
+      reply.header('Content-Type', 'application/jsonl; charset=utf-8');
+      return dataset.dpoPairs.map((row) => JSON.stringify(row)).join('\n');
+    }
+    if (format === 'prm') {
+      reply.header('Content-Type', 'application/jsonl; charset=utf-8');
+      return dataset.prmSteps.map((row) => JSON.stringify(row)).join('\n');
+    }
+    if (format === 'grpo') {
+      reply.header('Content-Type', 'application/jsonl; charset=utf-8');
+      return dataset.grpoTasks.map((row) => JSON.stringify(row)).join('\n');
+    }
+    return { dataset };
+  });
+
   // Local NVIDIA CUDA PyTorch/PEFT/TRL Bridge
   app.get('/api/cuda/status', async (req) => {
     const refresh = (req.query as { refresh?: string }).refresh === 'true';
@@ -290,7 +323,27 @@ export function buildServer() {
       const s = getSessionById(sid);
       if (s && s.unlocked) {
         const dossier = decryptReverseEngineeredPaper(s.missionId, s.solvedAt ?? new Date().toISOString());
-        corpora.push(dossier.trainingCorpus);
+        const simData = synthesizeSimulationDataset(s);
+        // Enrich training corpus with real synthesized multi-turn agentic trajectories & simulation DPO pairs!
+        const enriched = {
+          ...dossier.trainingCorpus,
+          sequences: [
+            ...dossier.trainingCorpus.sequences,
+            ...simData.agenticSft.map((traj, idx) => {
+              const prompt = traj.messages.slice(0, 2).map((m) => m.content).join('\n');
+              const completion = traj.messages.slice(2).map((m) => `[${m.role.toUpperCase()}] ${m.content}`).join('\n');
+              return {
+                id: `${s.missionId}-sim-agentic-${idx}`,
+                missionId: s.missionId,
+                prompt,
+                completion,
+                fullText: `${prompt}\n${completion}`,
+                kind: 'ablation-reasoning' as const,
+              };
+            }),
+          ],
+        };
+        corpora.push(enriched);
       }
     }
     if (corpora.length === 0) {

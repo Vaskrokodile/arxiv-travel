@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CURATED_MISSIONS } from '../data/missions-public.js';
+import { getAllMissionSeeds } from '../data/missions-public.js';
 import { SEALED_VAULTS } from '../data/vaults-sealed.js';
 import { getDb, resetDbForTests } from '../db.js';
 import { isArxivIdAfterCutoff, runRedTeamAudit, scanForTemporalLeaks } from '../engine/temporal-guard.js';
@@ -49,7 +49,7 @@ describe('arXiv Travel — Temporal Guard, Verifier & Sealed Vault Lifecycle', (
     expect(() => validateProviderUrl('https://metadata.google.internal/v1')).toThrow();
     expect(validateProviderUrl('http://127.0.0.1:11434/v1')).toBe('http://127.0.0.1:11434/v1');
 
-    for (const m of CURATED_MISSIONS) {
+    for (const m of getAllMissionSeeds()) {
       const report = runRedTeamAudit(m.id);
       expect(report.zeroLeaks).toBe(true);
       expect(report.passedCount).toBe(5);
@@ -60,7 +60,7 @@ describe('arXiv Travel — Temporal Guard, Verifier & Sealed Vault Lifecycle', (
   });
 
   it('verifies all 8 curated canonical equations and rejects naive baselines & anachronisms', () => {
-    for (const m of CURATED_MISSIONS) {
+    for (const m of getAllMissionSeeds()) {
       const vault = SEALED_VAULTS[m.id];
       const passRes = verifyBreakthroughSubmission({
         missionId: m.id,
@@ -151,5 +151,14 @@ describe('arXiv Travel — Temporal Guard, Verifier & Sealed Vault Lifecycle', (
     expect(forked.forkedAtStep).toBe(3);
     expect(forked.traces).toHaveLength(3);
     expect(forked.unlocked).toBe(false);
+
+    // 5. Frontier Simulation-to-Dataset export (Agentic multi-turn SFT JSONL)
+    const dsRes = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${session.id}/dataset-export?format=agentic-sft`,
+    });
+    expect(dsRes.statusCode).toBe(200);
+    expect(dsRes.body).toContain('<TOOL_CALL');
+    expect(dsRes.body).toContain('<ANSWER>');
   });
 });

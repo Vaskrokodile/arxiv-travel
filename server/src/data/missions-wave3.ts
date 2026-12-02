@@ -1,0 +1,298 @@
+import type { CuratedMissionSeed } from './missions-public.js';
+
+export const WAVE3_ARXIV_MISSIONS: CuratedMissionSeed[] = [
+  {
+    id: 'shor-9508',
+    arxivId: 'quant-ph/9508027',
+    submittedDate: '1995-08-30',
+    cutoffDate: '1995-08-29',
+    year: 1995,
+    category: 'quant-ph',
+    title: 'Polynomial-Time Algorithms for Prime Factorization and Discrete Logarithms on a Quantum Computer',
+    codename: 'Quantum Period-Finding Integer Factorization',
+    researchDomain: 'Quantum Computing & Cryptographic Complexity',
+    difficulty: 'Frontier',
+    bottleneckStatement:
+      'Every known classical algorithm for factoring an n-bit integer N (Number Field Sieve, 1993) runs in sub-exponential time O(exp(c * (log N)^(1/3) (log log N)^(2/3))), underpinning RSA security. By reducing factoring to order-finding a^r = 1 (mod N) and applying a Quantum Fourier Transform over Z_Q to extract the hidden period r in polynomial gate depth, express the exact polynomial gate complexity scaling in terms of input magnitude N (ignoring log log N factors).',
+    canonicalPromptLatex:
+      '\\text{Classical NFS: } \\exp\\!\\bigl(O((\\log N)^{1/3})\\bigr) \\quad \\longrightarrow \\quad \\text{Quantum QFT Order-Finding: } O\\!\\bigl( \\; ? \\; \\bigr)',
+    allowedMethods: ['Modular Exponentiation', 'Discrete Fourier Transform on Superpositions', 'Continued Fractions', 'Simon Periodicity (1994)'],
+    lockedFutureCapabilities: ['Grover Search (1996)', 'Surface Code QEC (1997)', 'Post-Quantum Lattice Crypto (2005+)'],
+    colleagueName: 'Dr. D. Simon Complexity Fellow',
+    colleagueAffiliation: 'Université de Montréal Quantum Theory (Aug 1995)',
+    isomorphAvailable: true,
+    isomorphCodename: 'Phase-Interference Multiplicative Period Oracle',
+    isomorphBottleneck:
+      'Find the multiplicative order r of a modulo N in polynomial quantum gate complexity via Fourier phase interference and continued fractions. Express the leading polynomial gate-count scaling in terms of N.',
+    isomorphPromptLatex: '\\mathrm{Gates}(N) = O\\!\\left((\\log N)^k\\right), \\quad \\text{formula} = \\; ?',
+    source: 'curated',
+    preprints: [
+      {
+        id: 'shor-doc-1',
+        arxivId: 'quant-ph/9501001',
+        publishedDate: '1995-01-12',
+        year: 1995,
+        authors: 'D. R. Simon',
+        title: 'On the Power of Quantum Computation',
+        category: 'quant-ph',
+        summary: 'Proves exponential quantum speedup for finding a hidden XOR period s in a black-box function over Z_2^n.',
+        keyEquations: ['f(x) = f(y) \\iff x \\oplus y \\in \\{0, s\\}'],
+        excerpt: 'Hadamard interference over Z_2^n extracts linear equations on s in O(n) queries, hinting at Fourier periodicity over Z_Q.',
+        citationsCountPreCutoff: 38,
+      },
+    ],
+    colleagueResponses: [
+      {
+        keywords: ['fourier', 'qft', 'order', 'period', 'modular', 'gate', 'log'],
+        reply: 'Look at the cost of modular exponentiation a^x mod N: squaring log(N)-bit integers takes O((log N)^2) gates repeated O(log N) times — multiplying gives O((log N)^3), exponentially faster than NFS!',
+      },
+    ],
+    colleagueFallback:
+      'Aug 1995 note: Reduce factoring N to finding the order r of a^x mod N via QFT + continued fractions. Multiply O(log N) squarings by O((log N)^2) elementary multiplication gates.',
+  },
+  {
+    id: 'adam-1412',
+    arxivId: '1412.6980',
+    submittedDate: '2014-12-22',
+    cutoffDate: '2014-12-21',
+    year: 2014,
+    category: 'cs.LG',
+    title: 'Adam: A Method for Stochastic Optimization',
+    codename: 'Bias-Corrected Adaptive First & Second Moment SGD',
+    researchDomain: 'Deep Learning Optimization',
+    difficulty: 'Foundational',
+    bottleneckStatement:
+      'RMSProp (2012) and AdaGrad (2011) adapt per-parameter step sizes using running squared gradients, but exponential moving averages m_t = beta1 * m_{t-1} + (1 - beta1) * g_t initialized at m_0 = 0 are severely biased toward zero during early training steps (especially when beta1 = 0.9 or beta2 = 0.999). Compute E[m_t] by unrolling the geometric series and derive the exact bias-corrected moment estimate m_hat in terms of raw moment m, decay beta1, and timestep t.',
+    canonicalPromptLatex:
+      'm_t = \\beta_1 m_{t-1} + (1 - \\beta_1) g_t, \\quad m_0 = 0 \\implies \\hat{m}_t = \\; ?',
+    allowedMethods: ['Geometric Series Sum', 'Exponential Moving Averages', 'RMSProp (2012)', 'AdaGrad (2011)'],
+    lockedFutureCapabilities: ['AdamW Decoupled Weight Decay (2017)', 'Lion Optimizer (2023)', 'Muon (2024)'],
+    colleagueName: 'Dr. G. Hinton Lab Postdoc',
+    colleagueAffiliation: 'University of Toronto ML Group (Dec 2014)',
+    isomorphAvailable: true,
+    isomorphCodename: 'Zero-Init Exponential Filter Debiasing',
+    isomorphBottleneck:
+      'An exponential moving average m starts at 0 with decay factor beta1 in (0,1). At discrete step t >= 1, remove the exact zero-initialization attenuation bias to recover an unbiased estimator in terms of m, beta1, and t.',
+    isomorphPromptLatex: '\\hat{m}(m, \\beta_1, t) = \\; ?',
+    source: 'curated',
+    preprints: [
+      {
+        id: 'adam-doc-1',
+        arxivId: '1212.5701',
+        publishedDate: '2012-12-22',
+        year: 2012,
+        authors: 'M. D. Zeiler',
+        title: 'ADADELTA: An Adaptive Learning Rate Method',
+        category: 'cs.LG',
+        summary: 'Replaces monotonic AdaGrad denominator accumulation with exponentially decaying moving windows of squared gradients.',
+        keyEquations: ['E[g^2]_t = \\rho E[g^2]_{t-1} + (1 - \\rho) g_t^2'],
+        excerpt: 'Exponential averages initialized at zero underestimate true moments at t=1..10 when decay rho approaches 1.',
+        citationsCountPreCutoff: 112,
+      },
+    ],
+    colleagueResponses: [
+      {
+        keywords: ['bias', 'zero', 'geometric', 'sum', 'beta', 'moment'],
+        reply: 'Unroll m_t = (1-beta1) * sum_{i=1}^t beta1^(t-i) * g_i. Under stationary E[g_i], the geometric series sums to (1 - beta1^t)! Divide m by that exact factor!',
+      },
+    ],
+    colleagueFallback:
+      'Dec 2014 note: Sum the geometric weights (1-beta1) * (1 + beta1 + ... + beta1^(t-1)) = 1 - beta1^t, then divide m by that factor to unbias m_t.',
+  },
+  {
+    id: 'batchnorm-1502',
+    arxivId: '1502.03167',
+    submittedDate: '2015-02-11',
+    cutoffDate: '2015-02-10',
+    year: 2015,
+    category: 'cs.LG',
+    title: 'Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift',
+    codename: 'Differentiable Minibatch Activation Standardization',
+    researchDomain: 'Deep Optimization & Normalization Layers',
+    difficulty: 'Foundational',
+    bottleneckStatement:
+      'During SGD training of deep ConvNets, each layer input distribution shifts continuously as upstream weights update, forcing tiny learning rates and careful initialization. Standardizing activations to zero mean and unit variance fixes scale drift, but pure standardization destroys representational power (e.g. confining sigmoid inputs to its linear regime). Formulate the exact differentiable minibatch normalization + learned affine recovery layer in terms of activation x, batch mean mu, batch variance var, numerical stabilizer eps, scale gamma, and shift beta.',
+    canonicalPromptLatex:
+      '\\mathrm{BN}_{\\gamma,\\beta}(x) = \\; ?',
+    allowedMethods: ['Minibatch Sample Mean & Variance', 'Affine Reparameterization', 'Chain Rule Backpropagation'],
+    lockedFutureCapabilities: ['LayerNorm (2016)', 'GroupNorm (2018)', 'RMSNorm (2019)'],
+    colleagueName: 'Dr. C. Szegedy Vision Researcher',
+    colleagueAffiliation: 'Google Research Inception Team (Feb 2015)',
+    isomorphAvailable: true,
+    isomorphCodename: 'Identity-Preserving Feature Moment Whitening',
+    isomorphBottleneck:
+      'Stabilize hidden feature x using batch mean mu, variance var, and epsilon eps, while guaranteeing the layer can still represent the exact identity transform via learned parameters gamma and beta.',
+    isomorphPromptLatex: 'y(x, \\mu, \\text{var}, \\epsilon, \\gamma, \\beta) = \\; ?',
+    source: 'curated',
+    preprints: [
+      {
+        id: 'bn-doc-1',
+        arxivId: '1409.4842',
+        publishedDate: '2014-09-17',
+        year: 2014,
+        authors: 'C. Szegedy et al.',
+        title: 'Going Deeper with Convolutions (GoogLeNet / Inception)',
+        category: 'cs.CV',
+        summary: 'Requires auxiliary intermediate classifier heads and conservative learning rates to stabilize 22-layer ConvNet training.',
+        keyEquations: ['\\mathcal{L} = \\mathcal{L}_{\\text{main}} + 0.3 \\mathcal{L}_{\\text{aux1}} + 0.3 \\mathcal{L}_{\\text{aux2}}'],
+        excerpt: 'Activation scale drift across deep layers forces careful manual initialization and slow learning schedules.',
+        citationsCountPreCutoff: 340,
+      },
+    ],
+    colleagueResponses: [
+      {
+        keywords: ['affine', 'gamma', 'beta', 'identity', 'variance', 'eps'],
+        reply: 'First standardize x_hat = (x - mu) / sqrt(var + eps), then immediately apply learned affine scale & shift: gamma * x_hat + beta! If gamma = sqrt(var+eps) and beta = mu, it recovers the exact identity!',
+      },
+    ],
+    colleagueFallback:
+      'Feb 2015 note: Combine z-score standardization (x - mu)/sqrt(var + eps) with learned affine parameters gamma and beta so representational capacity is never lost.',
+  },
+  {
+    id: 'rope-2104',
+    arxivId: '2104.09864',
+    submittedDate: '2021-04-20',
+    cutoffDate: '2021-04-19',
+    year: 2021,
+    category: 'cs.CL',
+    title: 'RoFormer: Enhanced Transformer with Rotary Position Embedding',
+    codename: 'Relative-Phase Complex Rotary Attention Encoding',
+    researchDomain: 'Transformer Architecture & Positional Encoding',
+    difficulty: 'Landmark',
+    bottleneckStatement:
+      'Additive sinusoidal positional encodings (2017) lose clean relative-distance invariance across attention dot products, while learned relative bias tables (T5 2019, Transformer-XL 2019) break linear attention compatibility and struggle with length extrapolation. By multiplying each 2D query subspace at position m by rotation matrix R(m*theta) and key at position n by R(n*theta), derive the exact inner-product angular factor between rotated unit vectors in terms of positions m, n, and frequency theta.',
+    canonicalPromptLatex:
+      '\\bigl(R_{m\\theta} q\\bigr)^\\top \\bigl(R_{n\\theta} k\\bigr) = q^\\top R_{(n - m)\\theta} k \\implies \\text{unit inner product} = \\; ?',
+    allowedMethods: ['2D Orthogonal Rotation Matrices', 'Euler Complex Exponentials e^(i m theta)', 'Trigonometric Angle-Difference Identity'],
+    lockedFutureCapabilities: ['YaRN Context Extension (2023)', 'Llama-3 RoPE 500K (2024)', 'DeepSeek MLA (2024)'],
+    colleagueName: 'Dr. J. Su NLP Researcher',
+    colleagueAffiliation: 'Zhuiyi Technology NLP Lab (Apr 2021)',
+    isomorphAvailable: true,
+    isomorphCodename: 'Orthogonal Phase-Shift Relative Kernel',
+    isomorphBottleneck:
+      'Rotate unit query vector at index m by angle m*theta and unit key vector at index n by n*theta. Derive the exact scalar inner product showing pure dependence on relative displacement (m - n).',
+    isomorphPromptLatex: '\\langle R(m\\theta) e_1,\\; R(n\\theta) e_1 \\rangle = \\; ?',
+    source: 'curated',
+    preprints: [
+      {
+        id: 'rope-doc-1',
+        arxivId: '1901.02860',
+        publishedDate: '2019-01-09',
+        year: 2019,
+        authors: 'Z. Dai et al.',
+        title: 'Transformer-XL: Attentive Language Models Beyond a Fixed-Length Context',
+        category: 'cs.LG',
+        summary: 'Introduces relative sinusoidal positional terms inside attention logits, requiring 4 separate matrix terms.',
+        keyEquations: ['A_{i,j}^{\\text{rel}} = E_{x_i}^\\top W_q^\\top W_{k,E} E_{x_j} + E_{x_i}^\\top W_q^\\top W_{k,R} R_{i-j}'],
+        excerpt: 'Modifying the attention score formula directly breaks compatibility with standard QK^T kernels and linear attention.',
+        citationsCountPreCutoff: 1120,
+      },
+    ],
+    colleagueResponses: [
+      {
+        keywords: ['rotation', 'complex', 'euler', 'cos', 'relative', 'angle'],
+        reply: 'In complex form, Re[(e^(i m theta))^* (e^(i n theta))] = Re[e^(i (n-m) theta)] = cos((m - n) * theta)! Because R(m*theta)^T R(n*theta) = R((n-m)*theta), absolute positions vanish into exact relative offset m - n!',
+      },
+    ],
+    colleagueFallback:
+      'Apr 2021 note: Use 2D rotation orthogonality R(m*theta)^T R(n*theta) = R((n-m)*theta). For aligned unit vectors, the inner product reduces purely to cos((m - n) * theta).',
+  },
+  {
+    id: 'mamba-2312',
+    arxivId: '2312.00752',
+    submittedDate: '2023-12-01',
+    cutoffDate: '2023-11-30',
+    year: 2023,
+    category: 'cs.LG',
+    title: 'Mamba: Linear-Time Sequence Modeling with Selective State Spaces',
+    codename: 'Input-Selective Discretized Linear-Time State Space',
+    researchDomain: 'Sub-Quadratic Sequence Modeling & State Space Models',
+    difficulty: 'Frontier',
+    bottleneckStatement:
+      'Transformers incur O(N^2) attention compute and O(N) KV-cache growth during autoregressive decoding, while prior linear-time State Space Models (S4, 2021; H3, 2022) use time-invariant transitions A, B, C that cannot perform content-based selective copying or induction heads. By making step size delta_t input-dependent and applying Zero-Order Hold (ZOH) discretization to continuous diagonal state matrix A, derive the exact discretized state transition factor A_bar in terms of step size delta and continuous parameter A.',
+    canonicalPromptLatex:
+      'h\'(t) = A h(t) + B x(t) \\xrightarrow{\\text{ZOH}(\\Delta_t)} h_t = \\bar{A}_t h_{t-1} + \\bar{B}_t x_t, \\qquad \\bar{A}_t = \\; ?',
+    allowedMethods: ['Zero-Order Hold ODE Discretization', 'Matrix Exponential', 'Associative Parallel Scan', 'S4 (Gu 2021)'],
+    lockedFutureCapabilities: ['Mamba-2 SSD (2024)', 'Jamba Hybrid (2024)', 'Qwen3-Next Linear Attention (2025)'],
+    colleagueName: 'Dr. A. Gu Sequence Researcher',
+    colleagueAffiliation: 'CMU / Princeton SSM Group (Nov 2023)',
+    isomorphAvailable: true,
+    isomorphCodename: 'Selective Zero-Order Hold Recurrent Gate',
+    isomorphBottleneck:
+      'Discretize a continuous linear decay ODE dh/dt = A*h over an input-dependent step width delta via Zero-Order Hold to obtain the exact multiplicative recurrence factor A_bar(delta, A).',
+    isomorphPromptLatex: '\\bar{A}(\\Delta, A) = \\; ?',
+    source: 'curated',
+    preprints: [
+      {
+        id: 'mamba-doc-1',
+        arxivId: '2111.00396',
+        publishedDate: '2021-10-31',
+        year: 2021,
+        authors: 'A. Gu, K. Goel, C. Ré',
+        title: 'Efficiently Modeling Long Sequences with Structured State Spaces (S4)',
+        category: 'cs.LG',
+        summary: 'Solves long-range dependencies in O(N log N) via FFT convolution over LTI state spaces, but time-invariance limits content-based reasoning.',
+        keyEquations: ['h_k = \\bar{A} h_{k-1} + \\bar{B} u_k'],
+        excerpt: 'Time-invariant kernels cannot selectively forget irrelevant tokens or remember key tokens based on input content.',
+        citationsCountPreCutoff: 690,
+      },
+    ],
+    colleagueResponses: [
+      {
+        keywords: ['zoh', 'ode', 'exp', 'delta', 'discret', 'selective', 'scan'],
+        reply: 'Integrating dh/dt = A*h over interval [0, delta] gives exact ZOH transition A_bar = exp(delta * A)! Making delta = softplus(Linear(x_t)) turns A_bar into a continuous-time selective forget gate computable via hardware-aware parallel associative scan!',
+      },
+    ],
+    colleagueFallback:
+      'Nov 2023 note: Solve the continuous ODE dh/dt = A*h over step width delta via Zero-Order Hold -> exact transition A_bar = exp(delta * A), letting input-dependent delta control memory retention.',
+  },
+  {
+    id: 'grpo-2402',
+    arxivId: '2402.03300',
+    submittedDate: '2024-02-05',
+    cutoffDate: '2024-02-04',
+    year: 2024,
+    category: 'cs.CL',
+    title: 'DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models (GRPO)',
+    codename: 'Critic-Free Group-Relative Policy Optimization',
+    researchDomain: 'Reinforcement Learning with Verifiable Rewards (RLVR)',
+    difficulty: 'Frontier',
+    bottleneckStatement:
+      'Standard PPO for mathematical reasoning RL requires training a separate value/critic network of the exact same size as the policy model (doubling GPU memory and compute) and suffers noisy per-token value estimation when only an outcome verifier reward r_i is available at the end of a proof. Eliminate the critic model entirely by sampling a group of G candidate rollouts for the same prompt and computing the exact normalized group-relative advantage A_i in terms of rollout reward r, group mean mu_r, group standard deviation sigma_r, and numerical stabilizer eps.',
+    canonicalPromptLatex:
+      '\\{o_1, \\dots, o_G\\} \\sim \\pi_{\\theta_{\\mathrm{old}}}(\\cdot | q), \\quad \\{r_1, \\dots, r_G\\} \\implies \\hat{A}_i = \\; ?',
+    allowedMethods: ['PPO Clipped Surrogate (2017)', 'KL Regularization to Reference Policy', 'Monte Carlo Group Baseline', 'Verifiable Outcome Rewards'],
+    lockedFutureCapabilities: ['DeepSeek-R1 (Jan 2025)', 'DAPO (2025)', 'Dr. GRPO (2025)'],
+    colleagueName: 'Dr. Z. Shao Reasoning Researcher',
+    colleagueAffiliation: 'DeepSeek-AI Math Reasoning Team (Feb 2024)',
+    isomorphAvailable: true,
+    isomorphCodename: 'Value-Network-Free Intra-Group Advantage Normalization',
+    isomorphBottleneck:
+      'Replace the learned critic baseline V(s) in outcome-reward RL with a zero-parameter intra-group standardization of rollout reward r using group mean mu_r, std sigma_r, and stabilizer eps.',
+    isomorphPromptLatex: '\\hat{A}(r, \\mu_r, \\sigma_r, \\epsilon) = \\; ?',
+    source: 'curated',
+    preprints: [
+      {
+        id: 'grpo-doc-1',
+        arxivId: '1707.06347',
+        publishedDate: '2017-07-20',
+        year: 2017,
+        authors: 'J. Schulman, F. Wolski, P. Dhariwal, A. Radford, O. Klimov',
+        title: 'Proximal Policy Optimization Algorithms (PPO)',
+        category: 'cs.LG',
+        summary: 'Optimizes clipped policy ratios weighted by GAE advantages computed from a learned critic network V_psi.',
+        keyEquations: ['L^{\\mathrm{CLIP}} = \\mathbb{E}[\\min(r_t(\\theta) \\hat{A}_t, \\mathrm{clip}(r_t(\\theta), 1-\\epsilon, 1+\\epsilon)\\hat{A}_t)]'],
+        excerpt: 'Fitting an accurate token-level value critic V_psi for sparse end-of-proof math rewards is expensive and high-variance.',
+        citationsCountPreCutoff: 14200,
+      },
+    ],
+    colleagueResponses: [
+      {
+        keywords: ['critic', 'group', 'baseline', 'mean', 'std', 'advantage', 'ppo'],
+        reply: 'If you sample G rollouts for the SAME prompt q, their own group statistics ARE the exact baseline! Standardize each rollout reward as (r - mu_r) / (sigma_r + eps) — 50% VRAM saved immediately and zero critic drift!',
+      },
+    ],
+    colleagueFallback:
+      'Feb 2024 note: Drop the value network V_psi completely. Sample G outputs per prompt and normalize each outcome reward r against the group mean mu_r and std sigma_r with eps.',
+  },
+];

@@ -1,4 +1,5 @@
 import type { MissionId, MissionPublic, PreprintDoc } from '../../../shared/types.js';
+import { WAVE3_ARXIV_MISSIONS } from './missions-wave3.js';
 
 export interface CuratedMissionSeed extends Omit<MissionPublic, 'vaultCommitmentHash' | 'preprintCount'> {
   preprints: PreprintDoc[];
@@ -635,9 +636,13 @@ export function registerDynamicMission(mission: CuratedMissionSeed): void {
 }
 
 export function getAllMissionSeeds(): CuratedMissionSeed[] {
-  return [...CURATED_MISSIONS, ...dynamicMissions.values()];
+  return [...CURATED_MISSIONS, ...WAVE3_ARXIV_MISSIONS, ...dynamicMissions.values()];
 }
 
 export function getMissionSeed(id: MissionId): CuratedMissionSeed | undefined {
-  return CURATED_MISSIONS.find((m) => m.id === id) ?? dynamicMissions.get(id);
+  return (
+    CURATED_MISSIONS.find((m) => m.id === id) ??
+    WAVE3_ARXIV_MISSIONS.find((m) => m.id === id) ??
+    dynamicMissions.get(id)
+  );
 }

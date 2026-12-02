@@ -1,9 +1,10 @@
 import 'dotenv/config';
 import type { AgentMode } from '../../shared/types.js';
-import { CURATED_MISSIONS } from './data/missions-public.js';
+import { getAllMissionSeeds } from './data/missions-public.js';
 import { createSession, getDb } from './db.js';
 import { runResearchHarness } from './engine/agent-harness.js';
 import { decryptReverseEngineeredPaper } from './engine/vault.js';
+import { rustWorker } from './engine/rust-accel.js';
 
 async function main() {
   getDb(':memory:');
@@ -11,9 +12,10 @@ async function main() {
   const missionFilter = process.argv.find((a) => a.startsWith('--mission='))?.split('=')[1];
   const mode: AgentMode = modeArg ?? 'tree-search';
 
+  const allCurated = getAllMissionSeeds();
   const targets = missionFilter
-    ? CURATED_MISSIONS.filter((m) => m.id === missionFilter || m.arxivId === missionFilter)
-    : CURATED_MISSIONS;
+    ? allCurated.filter((m) => m.id === missionFilter || m.arxivId === missionFilter)
+    : allCurated;
 
   console.log(`\n=== arXiv Travel Headless Benchmark CLI (mode=${mode}, missions=${targets.length}) ===\n`);
 
@@ -47,6 +49,7 @@ async function main() {
   console.log(
     `\nSummary: ${passed}/${targets.length} solved (${Math.round((passed / Math.max(1, targets.length)) * 100)}%) | Avg Tools: ${(totalTools / Math.max(1, targets.length)).toFixed(1)} | Total DPO Pairs: ${totalDpoPairs}\n`,
   );
+  rustWorker.shutdown();
   if (passed !== targets.length) process.exit(1);
 }
 

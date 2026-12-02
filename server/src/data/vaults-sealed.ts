@@ -1,4 +1,5 @@
 import type { MissionId, ProofLineageNode } from '../../../shared/types.js';
+import { WAVE3_ARXIV_VAULTS } from './vaults-wave3.js';
 
 export interface SealedMissionVault {
   missionId: MissionId;
@@ -1053,3 +1054,5 @@ export const SEALED_VAULTS: Record<string, SealedMissionVault> = {
 export function registerDynamicVault(vault: SealedMissionVault): void {
   SEALED_VAULTS[vault.missionId] = vault;
 }
+
+Object.assign(SEALED_VAULTS, WAVE3_ARXIV_VAULTS);
