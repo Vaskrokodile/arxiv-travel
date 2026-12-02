@@ -55,7 +55,7 @@ export function MissionCatalog({
             </div>
             <div className="rounded-md border border-line bg-surface p-3.5">
               <div className="font-mono text-xs text-muted">ERA SPAN</div>
-              <div className="mt-1 font-mono text-2xl font-medium text-ink tabular-nums">2013–23</div>
+              <div className="mt-1 font-mono text-2xl font-medium text-ink tabular-nums">1995–24</div>
             </div>
           </div>
 

@@ -36,6 +36,7 @@ export function App() {
   const [isomorphMode, setIsomorphMode] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [rustBadge, setRustBadge] = useState<string | null>(null);
 
   const [activeMission, setActiveMission] = useState<MissionPublic | null>(null);
   const [activeSession, setActiveSession] = useState<SessionRecord | null>(null);
@@ -62,6 +63,14 @@ export function App() {
 
   useEffect(() => {
     void refreshAll().finally(() => setLoading(false));
+    void fetch('/api/engine/rust-status?bench=true')
+      .then((r) => r.json())
+      .then((d: { available?: boolean; benchMopsPerSec?: number }) => {
+        if (d.available) {
+          setRustBadge(`RUST 1.95 · ${d.benchMopsPerSec ? `${d.benchMopsPerSec}M ops/s` : 'NATIVE'}`);
+        }
+      })
+      .catch(() => {});
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -231,6 +240,11 @@ export function App() {
           </button>
 
           <nav className="flex items-center gap-1.5 font-mono text-xs">
+            {rustBadge && (
+              <span className="hidden md:inline-flex items-center rounded border border-verified/30 bg-verified-soft px-2 py-0.5 text-[10px] font-semibold text-verified">
+                ⚡ {rustBadge}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setTab('catalog')}

@@ -188,8 +188,10 @@ def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
     for p in ref_model.parameters():
         p.requires_grad_(False)
 
+    use_bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
+    amp_dtype = torch.bfloat16 if use_bf16 else torch.float32
     param_count = sum(p.numel() for p in model.parameters())
-    print(f"Loaded arxiv-local-cuda ({param_count:,} params, CUDA FP32 + LoRA r={args.lora_rank}) on {device} ({gpu_name})", flush=True)
+    print(f"Loaded arxiv-local-cuda ({param_count:,} params, CUDA {'BF16-AMP' if use_bf16 else 'FP32'} + LoRA r={args.lora_rank}) on {device} ({gpu_name})", flush=True)
     print(f"Dataset: vocab={len(tokenizer.vocab)}, SFT={len(sequences)}, DPO={len(pairs)}, method={args.method.upper()}", flush=True)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
@@ -230,10 +232,11 @@ def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
 
         if train_encoded:
             ids, p_len, _, _ = train_encoded[(step - 1) % len(train_encoded)]
-            logits = model(ids[:, :-1])
-            targets = ids[:, 1:].clone()
-            targets[:, : max(0, p_len - 1)] = -100
-            sft_loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1), ignore_index=-100)
+            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_bf16):
+                logits = model(ids[:, :-1])
+                targets = ids[:, 1:].clone()
+                targets[:, : max(0, p_len - 1)] = -100
+                sft_loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1), ignore_index=-100)
             total_loss = total_loss + sft_loss
 
         if args.method == "dpo" and dpo_encoded:
@@ -300,6 +303,7 @@ def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
                 val_loss += float(-seq_logprob(model, v_ids, vp_len).mean().item())
             val_loss /= max(1, len(val_encoded))
 
+        vram_mb = round(torch.cuda.max_memory_allocated() / (1024 * 1024), 1) if torch.cuda.is_available() else 0.0
         metric = {
             "step": step,
             "totalSteps": args.steps,
@@ -309,6 +313,8 @@ def run_local_cuda(args: argparse.Namespace, bundle: dict) -> None:
             "dpoWinRate": dpo_win_rate,
             "dpoMargin": dpo_margin,
             "lr": round(float(scheduler.get_last_lr()[0]), 6),
+            "peakVramMb": vram_mb,
+            "precision": "bf16" if use_bf16 else "fp32",
             "elapsedSec": round(time.time() - t0, 2),
         }
         print(f"METRIC {json.dumps(metric)}", flush=True)

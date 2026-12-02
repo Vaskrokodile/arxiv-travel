@@ -607,11 +607,30 @@ export function MissionWorkspace({
                   ))}
                 </div>
 
-                <div className="rounded border border-line bg-bg p-3 font-mono text-[11px] text-ink-soft">
+                <div className="rounded border border-line bg-bg p-3 font-mono text-[11px] text-ink-soft space-y-2">
                   <div>
-                    <span className="font-semibold text-ink">Training Corpus Ready:</span>{' '}
+                    <span className="font-semibold text-ink">Simulation-to-Dataset Synthesizer Ready:</span>{' '}
                     {dossier.trainingCorpus.sequences.length} SFT · {dossier.trainingCorpus.preferencePairs.length} DPO pairs ·{' '}
                     {dossier.trainingCorpus.prmSteps.length} PRM steps
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ['agentic-sft', 'Agentic SFT .jsonl'],
+                        ['dpo', 'Sim DPO .jsonl'],
+                        ['prm', 'Step PRM .jsonl'],
+                        ['grpo', 'GRPO Tasks .jsonl'],
+                      ] as const
+                    ).map(([fmt, label]) => (
+                      <a
+                        key={fmt}
+                        href={`/api/sessions/${encodeURIComponent(session.id)}/dataset-export?format=${fmt}`}
+                        download={`arxiv-${mission.arxivId.replace(/[^a-z0-9.-]/gi, '_')}-${fmt}.jsonl`}
+                        className="rounded border border-line bg-surface px-2 py-1 text-[10px] font-medium text-ink hover:border-accent hover:text-accent"
+                      >
+                        ↓ {label}
+                      </a>
+                    ))}
                   </div>
                 </div>
               </div>

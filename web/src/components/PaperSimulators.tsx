@@ -362,7 +362,209 @@ export function PaperBreakthroughSimulator({ missionId }: { missionId: MissionId
         );
       })()}
 
-      {!['attention-1706', 'resnet-1512', 'flashattention-2205', 'lora-2106', 'ddpm-2006', 'dpo-2305', 'vae-1312', 'gan-1406'].includes(missionId) && (
+      {missionId === 'shor-9508' && (() => {
+        const bits = Math.round(Math.max(8, Math.min(2048, seqN / 8)));
+        const quantumOps = Math.pow(bits, 3);
+        const classicalLog10 = (1.923 * Math.pow(bits * Math.LN2, 1 / 3) * Math.pow(Math.log(bits * Math.LN2), 2 / 3)) / Math.LN10;
+        return (
+          <div className="mt-4 space-y-4">
+            <label className="block text-xs text-ink-soft">
+              RSA Key Size <span className="font-mono font-semibold text-ink">log₂(N) = {bits} bits</span>
+              <input
+                type="range"
+                min={64}
+                max={16384}
+                step={64}
+                value={seqN}
+                onChange={(e) => setSeqN(Number(e.target.value))}
+                className="ml-3 w-48 accent-accent align-middle"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3 font-mono text-xs">
+              <div className="rounded border border-danger/30 bg-danger-soft p-3">
+                <div className="text-danger">CLASSICAL NFS (SUB-EXP)</div>
+                <div className="mt-1 text-lg font-semibold text-danger tabular-nums">~10^{classicalLog10.toFixed(1)} ops</div>
+              </div>
+              <div className="rounded border border-verified/30 bg-verified-soft p-3">
+                <div className="text-verified">QUANTUM QFT O((log N)³)</div>
+                <div className="mt-1 text-lg font-semibold text-verified tabular-nums">{quantumOps.toExponential(2)} gates</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {missionId === 'adam-1412' && (() => {
+        const beta1 = 0.9;
+        const stepT = Math.max(1, Math.min(30, loraR));
+        const rawAtten = 1 - Math.pow(beta1, stepT);
+        const biasPct = (1 - rawAtten) * 100;
+        return (
+          <div className="mt-4 space-y-4">
+            <label className="block text-xs text-ink-soft">
+              Optimizer Step <span className="font-mono font-semibold text-ink">t = {stepT}</span> (β₁ = 0.9)
+              <input
+                type="range"
+                min={1}
+                max={30}
+                step={1}
+                value={stepT}
+                onChange={(e) => setLoraR(Number(e.target.value))}
+                className="ml-3 w-48 accent-accent align-middle"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3 font-mono text-xs">
+              <div className="rounded border border-danger/30 bg-danger-soft p-3">
+                <div className="text-danger">UNCORRECTED EMA BIAS</div>
+                <div className="mt-1 text-lg font-semibold text-danger tabular-nums">-{biasPct.toFixed(1)}% under-estimate</div>
+              </div>
+              <div className="rounded border border-verified/30 bg-verified-soft p-3">
+                <div className="text-verified">ADAM CORRECTION 1/(1-β₁^t)</div>
+                <div className="mt-1 text-lg font-semibold text-verified tabular-nums">{(1 / rawAtten).toFixed(2)}× (0.0% bias)</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {missionId === 'batchnorm-1502' && (() => {
+        const z = (2.5 - 1.0) / Math.sqrt(vaeSigma * vaeSigma + 1e-5);
+        const y = 1.5 * z + 0.25;
+        return (
+          <div className="mt-4 space-y-4">
+            <label className="block text-xs text-ink-soft">
+              Incoming Batch Std <span className="font-mono font-semibold text-ink">σ_B = {vaeSigma.toFixed(2)}</span>
+              <input
+                type="range"
+                min={0.1}
+                max={2.5}
+                step={0.05}
+                value={vaeSigma}
+                onChange={(e) => setVaeSigma(Number(e.target.value))}
+                className="ml-3 w-48 accent-accent align-middle"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3 font-mono text-xs">
+              <div className="rounded border border-line bg-bg p-3">
+                <div className="text-muted">STANDARDIZED x̂</div>
+                <div className="mt-1 text-lg font-semibold text-ink tabular-nums">{z.toFixed(3)}</div>
+              </div>
+              <div className="rounded border border-verified/30 bg-verified-soft p-3">
+                <div className="text-verified">AFFINE γx̂ + β (γ=1.5, β=0.25)</div>
+                <div className="mt-1 text-lg font-semibold text-verified tabular-nums">{y.toFixed(3)}</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {missionId === 'rope-2104' && (() => {
+        const rel = Math.round(dpoMargin * 3);
+        const theta = 0.25;
+        const rotDot = Math.cos(rel * theta);
+        return (
+          <div className="mt-4 space-y-4">
+            <label className="block text-xs text-ink-soft">
+              Relative Token Distance <span className="font-mono font-semibold text-ink">m - n = {rel}</span> (θ = 0.25 rad)
+              <input
+                type="range"
+                min={-4}
+                max={6}
+                step={0.333}
+                value={dpoMargin}
+                onChange={(e) => setDpoMargin(Number(e.target.value))}
+                className="ml-3 w-48 accent-accent align-middle"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3 font-mono text-xs">
+              <div className="rounded border border-verified/30 bg-verified-soft p-3">
+                <div className="text-verified">ROTARY INNER PRODUCT cos((m-n)θ)</div>
+                <div className="mt-1 text-lg font-semibold text-verified tabular-nums">{rotDot.toFixed(4)}</div>
+              </div>
+              <div className="rounded border border-line bg-bg p-3">
+                <div className="text-muted">SHIFT INVARIANCE ERROR</div>
+                <div className="mt-1 text-lg font-semibold text-ink tabular-nums">0.0000 (Exact)</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {missionId === 'mamba-2312' && (() => {
+        const delta = Math.max(0.02, alphaBar * 2.0);
+        const A = -1.8;
+        const zoh = Math.exp(delta * A);
+        const euler = 1 + delta * A;
+        return (
+          <div className="mt-4 space-y-4">
+            <label className="block text-xs text-ink-soft">
+              Selective Step Size <span className="font-mono font-semibold text-ink">Δ_t = {delta.toFixed(2)}</span> (A = -1.8)
+              <input
+                type="range"
+                min={0.02}
+                max={0.98}
+                step={0.02}
+                value={alphaBar}
+                onChange={(e) => setAlphaBar(Number(e.target.value))}
+                className="ml-3 w-48 accent-accent align-middle"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3 font-mono text-xs">
+              <div className="rounded border border-verified/30 bg-verified-soft p-3">
+                <div className="text-verified">ZOH RETENTION exp(Δ·A)</div>
+                <div className="mt-1 text-lg font-semibold text-verified tabular-nums">{zoh.toFixed(4)} (Stable ∈ (0,1))</div>
+              </div>
+              <div className={`rounded border p-3 ${euler < 0 ? 'border-danger/40 bg-danger-soft' : 'border-line bg-bg'}`}>
+                <div className={euler < 0 ? 'text-danger' : 'text-muted'}>EULER 1 + Δ·A</div>
+                <div className={`mt-1 text-lg font-semibold tabular-nums ${euler < 0 ? 'text-danger' : 'text-ink'}`}>
+                  {euler.toFixed(4)} {euler < 0 ? '(UNSTABLE!)' : ''}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {missionId === 'grpo-2402' && (() => {
+        const groupRewards = [pData, 0.25, 0.85, 0.15];
+        const mu = groupRewards.reduce((a, b) => a + b, 0) / groupRewards.length;
+        const std = Math.sqrt(groupRewards.reduce((a, b) => a + (b - mu) ** 2, 0) / groupRewards.length);
+        const adv = (pData - mu) / (std + 1e-4);
+        return (
+          <div className="mt-4 space-y-4">
+            <label className="block text-xs text-ink-soft">
+              Candidate Rollout Reward <span className="font-mono font-semibold text-ink">r₁ = {pData.toFixed(2)}</span> (Group μ={mu.toFixed(2)}, σ={std.toFixed(2)})
+              <input
+                type="range"
+                min={0.0}
+                max={1.0}
+                step={0.05}
+                value={pData}
+                onChange={(e) => setPData(Number(e.target.value))}
+                className="ml-3 w-48 accent-accent align-middle"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3 font-mono text-xs">
+              <div className="rounded border border-verified/30 bg-verified-soft p-3">
+                <div className="text-verified">GROUP ADVANTAGE Â₁ = (r₁-μ)/(σ+ε)</div>
+                <div className="mt-1 text-lg font-semibold text-verified tabular-nums">
+                  {adv >= 0 ? '+' : ''}{adv.toFixed(3)}
+                </div>
+              </div>
+              <div className="rounded border border-line bg-bg p-3">
+                <div className="text-muted">CRITIC VRAM SAVED</div>
+                <div className="mt-1 text-lg font-semibold text-accent tabular-nums">50% (Zero Critic)</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {![
+        'attention-1706', 'resnet-1512', 'flashattention-2205', 'lora-2106', 'ddpm-2006',
+        'dpo-2305', 'vae-1312', 'gan-1406', 'shor-9508', 'adam-1412', 'batchnorm-1502',
+        'rope-2104', 'mamba-2312', 'grpo-2402',
+      ].includes(missionId) && (
         <p className="mt-3 text-xs text-ink-soft">
           Live imported arXiv mission verified deterministically via AST-sandboxed symbolic evaluation and pre-cutoff literature synthesis.
         </p>
